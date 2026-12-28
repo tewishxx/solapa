@@ -369,6 +369,14 @@ impl Biblioteca {
         cx.emit(Pide::Leer { volumen, hueco });
     }
 
+    /// Desplaza la lista, como una rueda. Lo usa la medida de fluidez.
+    pub fn desplazar(&mut self, dy: f32, cx: &mut Context<Self>) {
+        let r = self.rollo();
+        let y = (f32::from(r.offset().y) - dy).max(-f32::from(r.max_offset().y));
+        r.set_offset(point(px(0.), px(y)));
+        cx.notify();
+    }
+
     /// Dónde está ahora la portada de un volumen, si se ve entera o en parte.
     pub fn hueco_de(&self, v: Clave) -> Option<Bounds<Pixels>> {
         let h = self.huecos.borrow();
