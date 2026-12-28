@@ -8,7 +8,8 @@ use crate::{
     texturas::{Textura, cubrir},
 };
 use gpui_kit::{
-    AnyElement, Bounds, Corners, IntoElement, ParentElement, Pixels, Point, SpringState, Styled, canvas, div, point, size,
+    AnyElement, Bounds, Corners, IntoElement, ParentElement, Pixels, Point, SpringState, Styled, canvas, div, point,
+    size,
 };
 use std::time::{Duration, Instant};
 

@@ -1,17 +1,17 @@
-use crate::{Error, Result};
 use crate::color::{ChromaSampling, Depth, MatrixCoefficients, Range};
+use crate::{Error, Result};
 use imgref::ImgRef;
+use rav1d::Dav1dResult;
 use rav1d::include::dav1d::data::Dav1dData;
 use rav1d::include::dav1d::dav1d::{Dav1dContext, Dav1dSettings};
 use rav1d::include::dav1d::headers::*;
 use rav1d::include::dav1d::picture::Dav1dPicture;
 use rav1d::src::lib::{dav1d_close, dav1d_data_create, dav1d_data_unref, dav1d_default_settings, dav1d_get_picture};
 use rav1d::src::lib::{dav1d_open, dav1d_picture_unref, dav1d_send_data};
-use rav1d::Dav1dResult;
 use std::marker::PhantomData;
 use std::mem::MaybeUninit;
-use std::{io, ptr};
 use std::ptr::NonNull;
+use std::{io, ptr};
 
 pub(crate) struct Rav1dDecoder {
     ctx: Option<Dav1dContext>,
@@ -35,6 +35,8 @@ impl Rav1dDecoder {
             // Grain changes the output pixels, and the other decoders synthesize it too
             // (libaom and libavif both apply it), so it must not be left to the caller
             settings.apply_grain = 1;
+            // SOLAPA: el tamaño que declara el contenedor puede mentir; el del vídeo se limita aquí (80 Mpx).
+            settings.frame_size_limit = 80_000_000;
 
             let mut ctx = None;
             let res = dav1d_open(Some(NonNull::from(&mut ctx)), Some(NonNull::from(settings)));
@@ -138,11 +140,7 @@ impl Rav1dDecoder {
 
 /// `rav1d` reports success as 0, and errors as a negated `errno` value.
 fn err_if_failed(res: Dav1dResult) -> Result<()> {
-    if res.0 == 0 {
-        Ok(())
-    } else {
-        Err(Error::Rav1d(res.0.unsigned_abs()))
-    }
+    if res.0 == 0 { Ok(()) } else { Err(Error::Rav1d(res.0.unsigned_abs())) }
 }
 
 impl Drop for Rav1dDecoder {
@@ -257,14 +255,8 @@ impl FrameTempRef<'_> {
     #[inline(always)]
     #[must_use]
     pub fn range(&self) -> Range {
-        let Some(hdr) = self.seq_hdr() else {
-            return Range::Limited
-        };
+        let Some(hdr) = self.seq_hdr() else { return Range::Limited };
         // 1 means full range in AV1
-        if hdr.color_range != 0 {
-            Range::Full
-        } else {
-            Range::Limited
-        }
+        if hdr.color_range != 0 { Range::Full } else { Range::Limited }
     }
 }

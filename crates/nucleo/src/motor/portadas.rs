@@ -1,7 +1,7 @@
 //! Portadas: primero la que ya está en disco; si no, se saca del volumen leyendo lo mínimo.
 use super::{Evento, Motor, Receptor, dato};
 use crate::{
-    biblioteca::{Clave, Portada},
+    biblioteca::{Clave, Portada, Volumen},
     cache::Clase,
     cancelacion::{AlSoltar, Cancelacion},
     fallo::{Fallo, Resultado},
@@ -33,31 +33,42 @@ impl Motor {
         let c2 = c.clone();
         self.plan.encolar(Turno::Miniatura, &c, move || {
             let Some(m) = debil.upgrade() else { return };
-            if let Some(d) = m.disco.leer(Clase::Portada, &k.to_string(), "p") {
-                let _ = tx.send(preparar(&d, ancho));
-                return;
-            }
-            // Ya se sabe que no se puede abrir: no se insiste en cada pasada.
-            if m.volumen(k).is_ok_and(|v| matches!(v.portada, Portada::Rota(_))) {
-                let _ = tx.send(Err(Fallo::Danado("sin portada".into())));
-                return;
+            match m.volumen(k) {
+                Err(f) => {
+                    let _ = tx.send(Err(f));
+                    return;
+                }
+                Ok(v) => match v.portada {
+                    // Ya se sabe que no se puede abrir: no se insiste en cada pasada.
+                    Portada::Rota(_) => {
+                        let _ = tx.send(Err(Fallo::Danado("sin portada".into())));
+                        return;
+                    }
+                    Portada::Lista { .. } => {
+                        if let Some(d) = m.disco.leer(Clase::Portada, &k.to_string(), &version(&v)) {
+                            let _ = tx.send(preparar(&d, ancho));
+                            return;
+                        }
+                    }
+                    Portada::Pendiente => {}
+                },
             }
             let debil = m.yo.clone();
             m.plan.encolar(Turno::Portada, &c2, move || {
                 if let Some(m) = debil.upgrade() {
-                    m.sacar_portada(k, Some((ancho, tx)));
+                    let _ = m.sacar_portada(k, Some((ancho, tx)));
                 }
             });
         });
         Receptor { rx, _c: AlSoltar(c) }
     }
 
-    fn sacar_portada(&self, k: Clave, espera: Option<Espera>) {
+    fn sacar_portada(&self, k: Clave, espera: Option<Espera>) -> Resultado<()> {
         {
             let mut e = self.portadas.0.lock();
             if let Some(cola) = e.get_mut(&k) {
                 cola.extend(espera);
-                return;
+                return Ok(());
             }
             e.insert(k, espera.into_iter().collect());
         }
@@ -74,26 +85,48 @@ impl Motor {
             }
         }
         let mut fin = Fin(&self.portadas, Some(k));
-        let r = self.generar_portada(k, &self.vida.hija());
+        let r = self.con_testigo(k, || self.generar_portada(k, &self.vida.hija()));
         let quienes = fin.terminar();
         for (ancho, tx) in quienes {
             let _ = tx.send(r.as_ref().map_err(Clone::clone).and_then(|d| preparar(d, ancho)));
         }
         match r {
             Ok(_) => self.avisar(Evento::PortadaLista(k)),
-            Err(f) if f.es_de_fuente() || matches!(f, Fallo::Cancelado | Fallo::Disco(_) | Fallo::Llavero(_)) => {}
+            Err(f) if f.es_de_fuente() || matches!(f, Fallo::Cancelado | Fallo::Disco(_) | Fallo::Llavero(_)) => {
+                return Err(f);
+            }
             Err(f) => {
                 log::info!("sin portada: {f}");
                 self.cambiar_volumen(k, |v| v.portada = Portada::Rota(f.to_string()));
             }
         }
+        Ok(())
+    }
+
+    /// Deja constancia en disco de que se está abriendo este archivo. Si la app muere dos veces con él entre manos,
+    /// se da por roto: un archivo malicioso no puede impedir que la app arranque.
+    fn con_testigo<T>(&self, k: Clave, f: impl FnOnce() -> Resultado<T>) -> Resultado<T> {
+        let ruta = self.rutas.datos.join("intentos").join(k.to_string());
+        let veces = std::fs::read(&ruta).map_or(0, |b| b.len());
+        if veces >= 2 {
+            let _ = std::fs::remove_file(&ruta);
+            return Err(Fallo::Excesivo("la app se cerró dos veces al abrirlo".into()));
+        }
+        // Sin testigo también se puede trabajar: no es motivo para quedarse sin portadas.
+        let _ = std::fs::create_dir_all(self.rutas.datos.join("intentos"))
+            .and_then(|()| std::fs::write(&ruta, vec![b'x'; veces + 1]));
+        let r = f();
+        let _ = std::fs::remove_file(&ruta);
+        r
     }
 
     fn generar_portada(&self, k: Clave, c: &Cancelacion) -> Resultado<Vec<u8>> {
-        if let Some(d) = self.disco.leer(Clase::Portada, &k.to_string(), "p") {
+        let v = self.volumen(k)?;
+        if matches!(v.portada, Portada::Lista { .. })
+            && let Some(d) = self.disco.leer(Clase::Portada, &k.to_string(), &version(&v))
+        {
             return Ok(d);
         }
-        let v = self.volumen(k)?;
         let (cont, huella) = self.contenedor(&v, Via::Fondo, c)?;
         let total = cont.paginas().len() as u32;
         let info = cont.info(c);
@@ -103,7 +136,7 @@ impl Motor {
         let mini = imagen::miniatura(&cruda, if medida.0 > medida.1 { ANCHO * 2 } else { ANCHO }, ALTO)?;
         let jpeg = imagen::a_jpeg(&mini)?;
         let color = imagen::color_dominante(&mini);
-        self.disco.guardar(Clase::Portada, &k.to_string(), "p", &jpeg)?;
+        self.disco.guardar(Clase::Portada, &k.to_string(), &version(&v), &jpeg)?;
         self.anotar_huella(k, huella);
         self.cambiar_volumen(k, |v| {
             v.portada = Portada::Lista { color, medida };
@@ -123,18 +156,28 @@ impl Motor {
             .filter(|v| v.biblioteca == biblioteca && v.portada == Portada::Pendiente)
             .cloned()
             .collect();
-        faltan.sort_by(|a, b| crate::orden::natural(&a.ruta, &b.ruta));
-        let mut seguidos = 0;
-        for v in faltan {
-            if c.cancelada() || seguidos >= 3 {
-                return;
-            }
-            self.sacar_portada(v.clave, None);
-            // Si la red se cayó no tiene sentido recorrer miles de volúmenes fallando uno a uno.
-            let sigue = self.volumen(v.clave).is_ok_and(|v| v.portada == Portada::Pendiente);
-            seguidos = if sigue { seguidos + 1 } else { 0 };
-        }
+        faltan.sort_by(|a, b| crate::orden::natural(&b.ruta, &a.ruta));
+        self.rellenar_una(faltan.into_iter().map(|v| v.clave).collect(), 0, c);
     }
+
+    /// Una portada por trabajo: entre una y otra puede entrar el escaneo de otra biblioteca.
+    fn rellenar_una(&self, mut faltan: Vec<Clave>, fallos_seguidos: u32, c: &Cancelacion) {
+        // Si la red se cayó no tiene sentido recorrer miles de volúmenes fallando uno a uno.
+        let Some(k) = faltan.pop().filter(|_| fallos_seguidos < 3) else { return };
+        let (debil, c2) = (self.yo.clone(), c.clone());
+        self.plan.encolar(Turno::Escaneo, c, move || {
+            let Some(m) = debil.upgrade() else { return };
+            let pendiente = m.volumen(k).is_ok_and(|v| v.portada == Portada::Pendiente);
+            let r = if pendiente { m.sacar_portada(k, None) } else { Ok(()) };
+            let fallos = if r.is_err_and(|f| f.es_de_fuente()) { fallos_seguidos + 1 } else { 0 };
+            m.rellenar_una(faltan, fallos, &c2);
+        });
+    }
+}
+
+/// Nombre de la portada en la caché. Si el archivo cambia en el NAS, su portada vieja deja de valer.
+fn version(v: &Volumen) -> String {
+    format!("{:x}-{:x}", v.tam, v.modificado)
 }
 
 /// La primera página, o la siguiente si esa está dañada.

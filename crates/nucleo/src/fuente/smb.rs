@@ -38,6 +38,8 @@ const INSISTIR_LECTURA: Duration = Duration::from_secs(20);
 const INSISTIR_FONDO: Duration = Duration::from_secs(8);
 /// Tras un intento fallido, el trabajo de fondo no vuelve a llamar a la puerta durante este tiempo.
 const ENFRIAMIENTO: Duration = Duration::from_secs(5);
+/// Windows reintenta un puerto cerrado durante unos 2 s antes de darlo por rechazado.
+const ESPERA_RECHAZO: Duration = Duration::from_secs(5);
 const TROZO: usize = 1 << 20;
 
 /// Una contraseña que no se puede imprimir por accidente.
@@ -104,7 +106,8 @@ impl Acceso {
             // La reconexión la llevamos nosotros: hay que saber cuándo ocurre para contárselo a la interfaz.
             auto_reconnect: false,
             compression: false,
-            dfs_enabled: true,
+            // Un NAS doméstico no usa DFS, y así ningún servidor puede mandarnos a otro.
+            dfs_enabled: false,
             dfs_target_overrides: Default::default(),
             dfs_target_policy: Default::default(),
             connect_options: None,
@@ -152,7 +155,7 @@ async fn diagnosticar(direccion: &str) -> Fallo {
         return Fallo::NasNoEncontrado;
     };
     let Some(ip) = ip else { return Fallo::NasNoEncontrado };
-    match timeout(Duration::from_secs(2), TcpStream::connect(ip)).await {
+    match timeout(ESPERA_RECHAZO, TcpStream::connect(ip)).await {
         Ok(Ok(_)) => return Fallo::SinRespuesta,
         // Alguien rechaza activamente la conexión: el equipo está encendido y SMB no.
         Ok(Err(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => return Fallo::SmbDesactivado,
@@ -219,10 +222,15 @@ struct Canal {
 pub type Aviso = Arc<dyn Fn(Option<Fallo>) + Send + Sync>;
 
 impl Canal {
-    async fn sesion(&self) -> Resultado<Arc<Sesion>> {
+    /// La sesión y si acaba de crearse.
+    async fn sesion(&self) -> Resultado<(Arc<Sesion>, bool)> {
         let mut hueco = self.sesion.lock().await;
         if let Some(s) = &*hueco {
-            return Ok(s.clone());
+            return Ok((s.clone(), false));
+        }
+        // Mientras se esperaba el turno, otro pudo comprobar que la contraseña no vale: no se prueba otra vez.
+        if let Some((_, f @ Fallo::CredencialesMalas)) = &*self.ultimo_fallo.lock() {
+            return Err(f.clone());
         }
         let r: Resultado<Arc<Sesion>> = async {
             let mut cliente = conectar(&self.acceso).await?;
@@ -238,7 +246,7 @@ impl Canal {
                 *hueco = Some(s.clone());
                 *self.ultimo_fallo.lock() = None;
                 (self.avisar)(None);
-                Ok(s)
+                Ok((s, true))
             }
             Err(f) => {
                 *self.ultimo_fallo.lock() = Some((Instant::now(), f.clone()));
@@ -272,11 +280,11 @@ impl Canal {
                 return Err(fallo);
             }
         }
-        let empezo = Instant::now();
+        let mut empezo = Instant::now();
         let mut pausa = Duration::from_millis(200);
         loop {
             let fallo = match self.sesion().await {
-                Ok(s) => match f(s.clone()).await {
+                Ok((s, nueva)) => match f(s.clone()).await {
                     Ok(v) => return Ok(v),
                     Err(e) => {
                         let fallo = traducir(&e);
@@ -285,6 +293,12 @@ impl Canal {
                         }
                         log::info!("SMB: sesión perdida ({fallo}); se rehace");
                         self.descartar(&s).await;
+                        if !nueva {
+                            // Una sesión vieja puede tardar 15 s en darse por muerta (al despertar en otra red).
+                            // Ese tiempo no cuenta: siempre se prueba al menos una conexión nueva.
+                            empezo = Instant::now();
+                            continue;
+                        }
                         fallo
                     }
                 },

@@ -95,7 +95,7 @@ pub fn preparar(c: &Cruda, p: Pedido) -> Resultado<ImagenLista> {
             let a = ALTO_TIRA.min(alto - y);
             let trozo = &rgb[y as usize * fila..(y + a) as usize * fila];
             let mut bgra = vec![255u8; trozo.len() / 3 * 4];
-            for (d, o) in bgra.chunks_exact_mut(4).zip(trozo.chunks_exact(3)) {
+            for (d, o) in bgra.as_chunks_mut::<4>().0.iter_mut().zip(trozo.as_chunks::<3>().0) {
                 (d[0], d[1], d[2]) = (o[2], o[1], o[0]);
             }
             Tira { y, alto: a, bgra }
@@ -108,7 +108,7 @@ pub fn preparar(c: &Cruda, p: Pedido) -> Resultado<ImagenLista> {
 pub fn color_dominante(c: &Cruda) -> [u8; 3] {
     let mut cubos = vec![(0f32, [0f32; 3]); 512];
     let total = c.rgb.len() / 3;
-    for p in c.rgb.chunks_exact(3).step_by((total / 20_000).max(1)) {
+    for p in c.rgb.as_chunks::<3>().0.iter().step_by((total / 20_000).max(1)) {
         let (max, min) = (p[0].max(p[1]).max(p[2]), p[0].min(p[1]).min(p[2]));
         let peso = 0.35 + f32::from(max - min) / 255.0;
         let cubo = &mut cubos[(p[0] as usize >> 5) << 6 | (p[1] as usize >> 5) << 3 | p[2] as usize >> 5];

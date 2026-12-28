@@ -6,11 +6,24 @@ pub fn ocultar_puntero() {
     objc2_app_kit::NSCursor::setHiddenUntilMouseMoves(true);
 }
 
+/// En Windows el contador de `ShowCursor` tiene que quedar siempre como estaba.
+#[cfg(windows)]
+static OCULTO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(windows)]
 pub fn ocultar_puntero() {
-    // SAFETY: `SetCursor` admite un puntero nulo para ocultarlo; Windows lo repone en el siguiente movimiento.
-    unsafe {
-        windows_sys::Win32::UI::WindowsAndMessaging::SetCursor(std::ptr::null_mut());
+    if !OCULTO.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        // SAFETY: función sin requisitos; se llama desde el hilo de la ventana.
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::ShowCursor(0) };
+    }
+}
+
+/// Devuelve el puntero. En macOS lo hace el sistema al mover el ratón.
+pub fn mostrar_puntero() {
+    #[cfg(windows)]
+    if OCULTO.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        // SAFETY: deshace exactamente una llamada anterior a `ShowCursor(0)`.
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::ShowCursor(1) };
     }
 }
 

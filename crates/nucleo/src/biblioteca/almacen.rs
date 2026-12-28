@@ -41,6 +41,19 @@ pub struct Lote {
 }
 
 impl Lote {
+    /// Añade lo de otro lote posterior. Al escribir gana el último de cada clave.
+    pub fn anadir(&mut self, otro: Self) {
+        // Lo que se quitó y volvió a aparecer después no se quita.
+        self.quitar.retain(|k| !otro.volumenes.iter().any(|v| v.clave == *k));
+        self.volumenes.retain(|v| !otro.quitar.contains(&v.clave));
+        self.volumenes.extend(otro.volumenes);
+        self.quitar.extend(otro.quitar);
+        self.progreso.extend(otro.progreso);
+        self.series.extend(otro.series);
+        self.carpetas.extend(otro.carpetas);
+        self.indices.extend(otro.indices);
+    }
+
     pub fn vacio(&self) -> bool {
         self.volumenes.is_empty()
             && self.quitar.is_empty()

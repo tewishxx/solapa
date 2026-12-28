@@ -11,15 +11,16 @@ use crate::{
     acciones as a,
     componentes::{Peso, boton, mensaje},
     diseno::{self, PACIENCIA, tema},
-    texturas::{Portadas, Textura},
     textos,
+    texturas::{Portadas, Textura},
 };
 use gpui_kit::{
-    App, AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Point, Render, Styled, Subscription, Task, Window,
+    AnyWindowHandle, App, AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Point, Render, Styled, Subscription, Task, Window,
     base::slider::{SliderEvent, SliderState},
-    canvas, div, fill, point, px, rgb, size,
+    canvas, div, fill, point,
     prelude::FluentBuilder,
+    px, rgb, size,
 };
 use solapa_nucleo::{
     ajustes::FondoLector,
@@ -27,7 +28,8 @@ use solapa_nucleo::{
     fallo::Fallo,
     imagen::Pedido,
     lectura::{
-        Ajuste, Direccion, Lado, Modo, Paso, disposicion::{self, Rect},
+        Ajuste, Direccion, Lado, Modo, Paso,
+        disposicion::{self, Rect},
         pliegos::{self, Pliego},
         tira::{Ancla, Tira, parece_tira},
     },
@@ -73,6 +75,10 @@ pub struct Lector {
     utiles: HashMap<usize, (u32, u32)>,
     pliegos: Vec<Pliego>,
     pliegos_dobles: bool,
+    /// Hay medidas nuevas que cambian el emparejado; se aplican al pasar de página.
+    repasar: bool,
+    /// La persona ya se ha movido: no se le cambia la página al terminar de abrir.
+    movido: bool,
 
     caja: (f32, f32),
     densidad: f32,
@@ -97,9 +103,11 @@ pub struct Lector {
     barra: Entity<SliderState>,
     fin: bool,
     fin_desde: Option<Instant>,
+    enfocar_fin: bool,
     vuelo: Option<Vuelo>,
     /// La portada, mientras no llega la página de verdad.
     provisional: Option<Textura>,
+    ventana: AnyWindowHandle,
     foco: FocusHandle,
     foco_fin: FocusHandle,
     _suscripciones: Vec<Subscription>,
@@ -175,6 +183,8 @@ impl Lector {
             utiles: HashMap::new(),
             pliegos: Vec::new(),
             pliegos_dobles: false,
+            repasar: false,
+            movido: false,
             caja: (0., 0.),
             densidad: 1.,
             zoom: 1.,
@@ -194,8 +204,10 @@ impl Lector {
             barra,
             fin: false,
             fin_desde: None,
+            enfocar_fin: false,
             provisional: provisional.or_else(|| origen.as_ref().and_then(|o| o.portada.clone())),
             vuelo: origen.map(Vuelo::abrir),
+            ventana: w.window_handle(),
             foco,
             foco_fin: cx.focus_handle(),
             _suscripciones: suscripciones,
@@ -214,6 +226,10 @@ impl Lector {
                 match r {
                     Ok(v) => {
                         yo.medidas = v.medidas();
+                        // El archivo pudo moverse o renombrarse: su progreso se conoce al ver su contenido.
+                        if !yo.movido && yo.pagina == 0 && v.progreso.en_curso() {
+                            yo.pagina = v.progreso.pagina as usize;
+                        }
                         yo.pagina = yo.pagina.min(v.total().saturating_sub(1));
                         yo.ancla = Ancla { pagina: yo.pagina, fraccion: 0. };
                         yo.abierto = Some(v);
@@ -236,11 +252,29 @@ impl Lector {
         let Some(v) = &self.abierto else { return };
         let m = v.medidas();
         if m != self.medidas {
+            // Si lo que cambia es de otras páginas, lo que se está viendo no se recoloca hasta pasar de página.
+            let a_la_vista = self.visibles();
+            let mias = a_la_vista.iter().any(|i| m.get(*i) != self.medidas.get(*i));
             self.medidas = m;
             self.elegir_modo();
-            self.emparejar();
+            if mias || a_la_vista.is_empty() || self.modo == Modo::Tira {
+                self.emparejar();
+            } else {
+                self.repasar = true;
+            }
+            self.reanclar();
         }
         cx.notify();
+    }
+
+    /// En la tira, conocer el tamaño de una página no puede mover lo que se está leyendo, tampoco a mitad de un gesto.
+    fn reanclar(&mut self) {
+        if self.modo == Modo::Tira {
+            let y = self.tira().posicion(self.ancla);
+            self.gesto.compensar(y - self.tira_y);
+            self.tira_y = y;
+            self.acotar();
+        }
     }
 
     fn elegir_modo(&mut self) {
@@ -258,6 +292,7 @@ impl Lector {
     }
 
     fn emparejar(&mut self) {
+        self.repasar = false;
         self.pliegos_dobles = self.a_dobles();
         self.pliegos = pliegos::emparejar(&self.medidas, self.pliegos_dobles, self.desplazar);
     }
@@ -334,6 +369,10 @@ impl Lector {
         }
         let p = pagina.min(total - 1);
         self.fin = false;
+        self.movido = true;
+        if self.repasar {
+            self.emparejar();
+        }
         if self.modo == Modo::Tira {
             self.ancla = Ancla { pagina: p, fraccion: 0. };
             self.tira_y = self.tira().posicion(self.ancla);
@@ -358,33 +397,51 @@ impl Lector {
         if self.total() == 0 {
             return;
         }
+        if self.fin {
+            match paso {
+                Paso::Anterior => {
+                    self.fin = false;
+                    cx.notify();
+                }
+                // Seguir avanzando en el final pasa al siguiente volumen; mantener la tecla pulsada, no:
+                // cada repetición vuelve a empezar la espera.
+                Paso::Siguiente => {
+                    let antes = self.fin_desde.replace(Instant::now());
+                    if antes.is_some_and(|t| t.elapsed().as_millis() > 600)
+                        && let Some(k) = self.siguiente_volumen()
+                    {
+                        cx.emit(Salida::Otro(k));
+                    }
+                }
+            }
+            return;
+        }
         if self.modo == Modo::Tira {
             let y = self.caja.1 * 0.88;
             return self.mover_tira(if paso == Paso::Siguiente { y } else { -y }, cx);
         }
-        let i = self.pliego();
-        match paso {
-            Paso::Siguiente if i + 1 < self.pliegos.len() => self.ir_a(self.pliegos[i + 1].primera, cx),
-            // Seguir avanzando en el final pasa al siguiente volumen; mantener la tecla pulsada, no.
-            Paso::Siguiente if self.fin_desde.is_some_and(|t| t.elapsed().as_millis() > 600) && self.fin => {
-                if let Some(k) = self.siguiente_volumen() {
-                    cx.emit(Salida::Otro(k));
-                }
-            }
-            Paso::Siguiente => self.terminar(cx),
-            Paso::Anterior if self.fin => {
-                self.fin = false;
-                cx.notify();
-            }
-            Paso::Anterior if i > 0 => self.ir_a(self.pliegos[i - 1].primera, cx),
-            Paso::Anterior => {}
+        // Por páginas y no por posición: el emparejado puede cambiar justo ahora.
+        let vistas = self.visibles();
+        let (primera, ultima) = (vistas.first().copied().unwrap_or(0), vistas.last().copied().unwrap_or(0));
+        let destino = match paso {
+            Paso::Siguiente => Some(ultima + 1).filter(|p| *p < self.total()),
+            Paso::Anterior => primera.checked_sub(1),
+        };
+        if self.repasar {
+            self.emparejar();
+        }
+        match (destino, paso) {
+            (Some(p), _) => self.ir_a(p, cx),
+            (None, Paso::Siguiente) => self.terminar(cx),
+            // Nada antes de la primera: tampoco se recuerda que se iba hacia atrás.
+            (None, Paso::Anterior) => self.desde_abajo = false,
         }
         self.ultimo_paso = paso;
     }
 
     /// Espacio y rueda: primero recorren lo que no cabe; al llegar al borde, pasan página.
     fn avanzar(&mut self, paso: Paso, cx: &mut Context<Self>) {
-        if self.modo != Modo::Tira {
+        if self.modo != Modo::Tira && !self.fin {
             let (_, total) = self.colocar(self.pliego(), self.zoom);
             let ex = disposicion::exceso(total.1, self.caja.1);
             let salto = self.caja.1 * 0.85;
@@ -394,7 +451,8 @@ impl Lector {
                 self.acotar();
                 return cx.notify();
             }
-            self.desde_abajo = paso == Paso::Anterior && ex > 2.;
+            // Hacia atrás se llega por el final de la página anterior.
+            self.desde_abajo = paso == Paso::Anterior;
         }
         self.paso(paso, cx);
     }
@@ -423,7 +481,7 @@ impl Lector {
             self.fin = true;
             self.fin_desde = Some(Instant::now());
             self.motor.anotar_pagina(self.clave, self.pagina, self.total(), true);
-            self.gesto.parar();
+            self.enfocar_fin = true;
             cx.notify();
         }
     }
@@ -577,6 +635,9 @@ impl Lector {
     }
 
     fn soltar_todo(&mut self, cx: &mut App) {
+        if let Some(v) = &self.abierto {
+            v.cerrar();
+        }
         self.pedidas.clear();
         for (_, f) in self.texturas.drain() {
             f.t.soltar(None, cx);
@@ -619,9 +680,11 @@ impl Lector {
             };
             if let Some(j) = vecino {
                 let salto = if dx > 0. { -self.caja.0 } else { self.caja.0 };
-                for (p, r) in self.colocar(j, 1.).0 {
-                    v.push(self.pieza(p, Rect { x: r.x + dx + salto, ..r }, 1.));
-                }
+                // Con el zoom y la esquina con los que se verá al llegar: así no cambia al soltar.
+                let (pags, total) = self.colocar(j, if self.zoom > 2. { 1. } else { self.zoom });
+                let x0 = if self.direccion.invertida() { -disposicion::exceso(total.0, self.caja.0) } else { 0. };
+                let vecinas = pags.into_iter().map(|(p, r)| self.pieza(p, Rect { x: r.x + x0 + dx + salto, ..r }, 1.));
+                v.splice(0..0, vecinas.collect::<Vec<_>>());
             }
         }
         v
@@ -634,7 +697,9 @@ impl Render for Lector {
         let (vp, d) = (w.viewport_size(), w.scale_factor());
         let caja = (f32::from(vp.width), f32::from(vp.height));
         if caja != self.caja || d != self.densidad {
-            // Al cambiar de tamaño, lo que se leía sigue en su sitio.
+            // Al cambiar de tamaño, lo que se leía sigue en su sitio: se conserva la parte de la página, no los puntos.
+            let antes = self.colocar(self.pliego(), self.zoom).1;
+            let parte = (self.vista.0 / antes.0.max(1.), self.vista.1 / antes.1.max(1.));
             let primera = self.caja == (0., 0.);
             self.caja = caja;
             self.densidad = d;
@@ -642,7 +707,13 @@ impl Render for Lector {
                 self.emparejar();
             }
             self.tira_y = self.tira().posicion(self.ancla);
-            if primera { self.al_principio() } else { self.acotar() }
+            if primera {
+                self.al_principio();
+            } else {
+                let ahora = self.colocar(self.pliego(), self.zoom).1;
+                self.vista = (parte.0 * ahora.0, parte.1 * ahora.1);
+                self.acotar();
+            }
         }
         if self.modo == Modo::Tira && !self.gesto.activo() {
             self.tira_y = self.tira().posicion(self.ancla);
@@ -657,21 +728,24 @@ impl Render for Lector {
         let piezas = if self.fallo.is_some() { Vec::new() } else { self.escena(progreso) };
         self.fin_de_cuadro(w, cx);
 
-        let vuelo = self.vuelo.as_ref().map(|v| v.escena(&piezas, self.provisional.as_ref(), cx.reduce_motion()).elementos());
+        let vuelo =
+            self.vuelo.as_ref().map(|v| v.escena(&piezas, self.provisional.as_ref(), cx.reduce_motion()).elementos());
         let quieto = self.vuelo.is_none();
         let falta = quieto
             && self.fallo.is_none()
-            && (self.abierto.is_none() || self.visibles().iter().any(|i| !self.texturas.contains_key(i) && !self.rotas.contains_key(i)));
+            && (self.abierto.is_none()
+                || self.visibles().iter().any(|i| !self.texturas.contains_key(i) && !self.rotas.contains_key(i)));
         self.esperando_desde = if falta { self.esperando_desde.or_else(|| Some(Instant::now())) } else { None };
         let impaciente = self.esperando_desde.is_some_and(|x| x.elapsed() > PACIENCIA);
         if falta && !impaciente {
             w.request_animation_frame();
         }
-        let provisional = if self.abierto.is_none() || self.visibles().first().is_some_and(|i| !self.texturas.contains_key(i)) {
-            self.provisional.clone().filter(|_| quieto && self.pagina == 0)
-        } else {
-            None
-        };
+        let provisional =
+            if self.abierto.is_none() || self.visibles().first().is_some_and(|i| !self.texturas.contains_key(i)) {
+                self.provisional.clone().filter(|_| quieto && self.pagina == 0)
+            } else {
+                None
+            };
         let (color, brillo) = (self.color_fondo(), 1. - self.brillo.clamp(0.3, 1.));
         let claro = matches!(self.fondo, FondoLector::Papel | FondoLector::Blanco | FondoLector::Gris);
         let lienzo = canvas(
@@ -713,7 +787,8 @@ impl Render for Lector {
                 yo.poner_modo(m, cx);
             }))
             .on_action(cx.listener(|yo, _: &a::CambiarSentido, _, cx| {
-                let d = if yo.direccion.invertida() { Direccion::IzquierdaADerecha } else { Direccion::DerechaAIzquierda };
+                let d =
+                    if yo.direccion.invertida() { Direccion::IzquierdaADerecha } else { Direccion::DerechaAIzquierda };
                 yo.poner_direccion(d, cx);
             }))
             .on_action(cx.listener(|yo, _: &a::CambiarAjuste, _, cx| {
@@ -742,13 +817,12 @@ impl Render for Lector {
             .when(brillo > 0., |x| x.child(div().absolute().inset_0().bg(gpui_kit::black().opacity(brillo * progreso))))
             .when_some(self.fallo.clone(), |x, f| {
                 let (titulo, detalle) = textos::explicar(&f);
-                x.child(
-                    div().absolute().inset_0().flex().items_center().justify_center().child(
-                        div().p(diseno::E8).rounded(diseno::RADIO_PANEL).bg(t.superficie).child(mensaje(
-                            "roto",
-                            titulo,
-                            detalle,
-                            vec![
+                x.child(div().absolute().inset_0().flex().items_center().justify_center().child(
+                    div().p(diseno::E8).rounded(diseno::RADIO_PANEL).bg(t.superficie).child(mensaje(
+                        "roto",
+                        titulo,
+                        detalle,
+                        vec![
                                 boton("lector-volver", textos::a_la_biblioteca(), Peso::Normal, cx)
                                     .on_click(cx.listener(|yo, _, _, cx| yo.cerrar(cx)))
                                     .into_any_element(),
@@ -759,10 +833,9 @@ impl Render for Lector {
                                     }))
                                     .into_any_element(),
                             ],
-                            t,
-                        )),
-                    ),
-                )
+                        t,
+                    )),
+                ))
             })
             .when(impaciente, |x| x.child(self.espera(cx)))
             .when(quieto, |x| x.children(self.pintar_controles(w, cx)))

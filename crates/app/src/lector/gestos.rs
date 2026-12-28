@@ -4,7 +4,10 @@
 //! El cambio de página se decide al soltar y el resto del recorrido es solo el final del movimiento, así que se
 //! puede volver a arrastrar, pasar con el teclado o cerrar en cualquier momento.
 use super::{Lector, Vuelo};
-use crate::diseno::{LIMITE, PAGINA};
+use crate::{
+    diseno::{LIMITE, PAGINA},
+    sistema,
+};
 use gpui_kit::{
     Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels, Point, ScrollDelta, ScrollEvent,
     SpringConfig, SpringState, TouchPhase, Window, px,
@@ -22,6 +25,8 @@ const HOLGURA: f32 = 4.;
 const LINEA: f32 = 56.;
 /// Un golpe rápido pasa página aunque sea corto (skill `gestures`: distancia **o** velocidad).
 const VELOCIDAD_LANZAR: f32 = 600.;
+/// Cuánto hay que tirar más allá del final para pasar a lo siguiente.
+const TIRON: f32 = 110.;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Eje {
@@ -55,6 +60,8 @@ pub struct Gesto {
     pellizco: bool,
     rueda: f32,
     rueda_en: Option<Instant>,
+    paso_en: Option<Instant>,
+    sin_aviso: Option<bool>,
     raton: Option<Pulsado>,
 }
 
@@ -71,6 +78,19 @@ impl Gesto {
     }
     pub fn goma_y(&self) -> f32 {
         if self.muelle_y.is_some() { self.y } else { goma(self.y, self.caja.1) }
+    }
+    /// El sistema no dice cuándo se levantan los dedos (Windows).
+    fn sin_aviso(&self) -> bool {
+        self.sin_aviso.unwrap_or(cfg!(windows))
+    }
+    fn lanzada(&self) -> bool {
+        self.velocidad.abs() > VELOCIDAD_LANZAR && self.x.abs() > 24. && self.velocidad.signum() == self.x.signum()
+    }
+    /// Para que las compensaciones de la tira no muevan lo que se está arrastrando con el ratón.
+    pub fn compensar(&mut self, dy: f32) {
+        if let Some(p) = &mut self.raton {
+            p.tira += dy;
+        }
     }
     pub fn pellizcando(&self) -> bool {
         self.pellizco
@@ -154,7 +174,8 @@ impl Lector {
             ScrollDelta::Lines(l) => (l.x * LINEA, l.y * LINEA, false),
         };
         if e.modifiers.secondary(cx) || e.modifiers.control {
-            let f = (dy / if preciso { 240. } else { 320. }).clamp(-0.5, 0.5).exp();
+            // Cada muesca, un paso fijo: Windows las multiplica por las líneas configuradas en el sistema.
+            let f = if preciso { (dy / 240.).clamp(-0.5, 0.5).exp() } else { 1.15f32.powf(dy.signum()) };
             return self.acercar(f, Some(e.position), cx);
         }
         match e.touch_phase {
@@ -171,6 +192,10 @@ impl Lector {
             TouchPhase::Moved => {}
         }
         if dx == 0. && dy == 0. {
+            // macOS: apoyar los dedos y levantarlos sin mover llega como un movimiento nulo, no como un final.
+            if e.touch_phase == TouchPhase::Moved && self.gesto.dedos && self.gesto.eje.is_none() {
+                self.soltar_dedos(true, cx);
+            }
             return;
         }
         // La inercia de un gesto que ya se resolvió no vuelve a pasar página.
@@ -178,7 +203,9 @@ impl Lector {
             let fresca = self.gesto.ultimo.is_some_and(|u| ahora - u < Duration::from_millis(140));
             self.gesto.ultimo = Some(ahora);
             if fresca {
-                if self.gesto.eje == Some(Eje::Y) {
+                if self.desborda_x() > 0. {
+                    self.pasear(dx, dy, false, cx);
+                } else if self.gesto.eje == Some(Eje::Y) {
                     self.desplazar_y(dy, false, cx);
                 }
                 return;
@@ -189,29 +216,59 @@ impl Lector {
             return self.muesca(dx, dy, ahora, cx);
         }
         let eje = *self.gesto.eje.get_or_insert(if dx.abs() > dy.abs() * 1.2 { Eje::X } else { Eje::Y });
-        if eje == Eje::Y || self.modo == Modo::Tira {
-            return self.desplazar_y(dy, self.gesto.dedos, cx);
-        }
         if let Some(u) = self.gesto.ultimo {
             let dt = (ahora - u).as_secs_f32().max(0.004);
             // Solo cuenta el final del gesto: así un cambio de idea de última hora manda.
             self.gesto.velocidad = self.gesto.velocidad * 0.35 + dx / dt * 0.65;
         }
         self.gesto.ultimo = Some(ahora);
-        // Primero se recorre lo que no cabe; lo que sobra arrastra la página.
-        let (_, total) = self.colocar(self.pliego(), self.zoom);
-        let ex = exceso(total.0, self.caja.0);
-        let mut resto = dx;
-        if ex > 0. && self.gesto.x == 0. {
-            let nueva = (self.vista.0 + dx).clamp(-ex, 0.);
-            resto = self.vista.0 + dx - nueva;
-            self.vista.0 = nueva;
+        if self.modo != Modo::Tira && self.desborda_x() > 0. {
+            // Página ampliada: se pasea en todas direcciones, como un mapa.
+            self.pasear(dx, dy, self.gesto.dedos, cx);
+        } else if eje == Eje::Y || self.modo == Modo::Tira {
+            return self.desplazar_y(dy, self.gesto.dedos, cx);
+        } else if self.gesto.dedos {
+            self.tirar_x(dx);
         }
-        if self.gesto.dedos {
-            self.gesto.x += resto;
-            let lado = if self.gesto.x > 0. { Lado::Izquierdo } else { Lado::Derecho };
-            self.gesto.con_vecino = self.hay(self.direccion.paso(lado));
+        // Windows no avisa al levantar los dedos: la inercia llega pegada al gesto y «fin» llega cuando se para.
+        // Se decide en cuanto el movimiento es claramente un golpe.
+        if self.gesto.sin_aviso() && self.gesto.con_vecino && self.gesto.lanzada() {
+            return self.soltar_dedos(false, cx);
         }
+        cx.notify();
+    }
+
+    fn desborda_x(&self) -> f32 {
+        exceso(self.colocar(self.pliego(), self.zoom).1.0, self.caja.0)
+    }
+
+    fn tirar_x(&mut self, dx: f32) {
+        self.gesto.x += dx;
+        let lado = if self.gesto.x > 0. { Lado::Izquierdo } else { Lado::Derecho };
+        self.gesto.con_vecino = self.hay(self.direccion.paso(lado));
+    }
+
+    /// Mueve una página más grande que la ventana. Lo que se pase del borde lateral arrastra la página.
+    fn pasear(&mut self, dx: f32, dy: f32, dedos: bool, cx: &mut Context<Self>) {
+        let ex = self.desborda_x();
+        // Al volver, primero se deshace lo que se había pasado.
+        let mut dx = dx;
+        if self.gesto.x != 0. && dedos {
+            let queda = self.gesto.x + dx;
+            if queda.signum() == self.gesto.x.signum() {
+                self.tirar_x(dx);
+                dx = 0.;
+            } else {
+                self.gesto.x = 0.;
+                dx = queda;
+            }
+        }
+        let nueva = self.vista.0 + dx;
+        self.vista.0 = nueva.clamp(-ex, 0.);
+        if dedos && nueva != self.vista.0 {
+            self.tirar_x(nueva - self.vista.0);
+        }
+        self.desplazar_y(dy, dedos, cx);
         cx.notify();
     }
 
@@ -225,6 +282,8 @@ impl Lector {
         let parado = g.ultimo.is_none_or(|u| u.elapsed() > Duration::from_millis(50));
         let v = if parado || cancelado { 0. } else { g.velocidad };
         g.ultimo = Some(Instant::now());
+        // Tirar de más al final de una tira es pedir lo que viene.
+        let pide_fin = self.modo == Modo::Tira && !cancelado && g.y < -TIRON;
         if g.y != 0. {
             g.y = goma(g.y, g.caja.1);
             g.muelle_y = Some(Muelle { s: SpringState { position: g.y, velocity: 0. }, r: LIMITE });
@@ -245,75 +304,92 @@ impl Lector {
                 queda = x - ancho * x.signum();
                 self.gesto.con_vecino = true;
             }
+            // Lo mismo al empujar más allá de la última página.
+            let lado = if x > 0. { Lado::Izquierdo } else { Lado::Derecho };
+            let al_final = !self.gesto.con_vecino && self.direccion.paso(lado) == Paso::Siguiente;
+            if al_final && !cancelado && mismo && (self.gesto.x.abs() > TIRON || lanzada) {
+                self.terminar(cx);
+            }
             self.gesto.x = queda;
             self.gesto.muelle_x = Some(Muelle { s: SpringState { position: queda, velocity: v }, r: PAGINA });
+        }
+        if pide_fin {
+            self.terminar(cx);
         }
         cx.notify();
     }
 
     fn desplazar_y(&mut self, dy: f32, dedos: bool, cx: &mut Context<Self>) {
-        if self.modo == Modo::Tira {
-            let max = (self.tira().alto() - self.caja.1).max(0.);
-            let destino = self.tira_y - dy;
-            let pasado = destino - destino.clamp(0., max);
-            if self.gesto.y != 0. || (dedos && pasado != 0.) {
-                // Goma en los extremos; al volver, primero se deshace lo estirado.
-                let antes = self.gesto.y;
-                self.gesto.y += dy;
-                if antes == 0. || antes.signum() == self.gesto.y.signum() {
-                    return cx.notify();
-                }
-                self.gesto.y = 0.;
-                return cx.notify();
-            }
-            // Con inercia se llega al borde y se para; «Fin» solo sale con un gesto nuevo.
-            if pasado != 0. {
-                self.tira_y = destino.clamp(0., max);
-                self.ancla = self.tira().ancla(self.tira_y);
-                return cx.notify();
-            }
-            return self.mover_tira(-dy, cx);
-        }
-        let (_, total) = self.colocar(self.pliego(), self.zoom);
-        let ex = exceso(total.1, self.caja.1);
-        if ex <= 0. {
+        let tira = self.modo == Modo::Tira;
+        let max = if tira {
+            (self.tira().alto() - self.caja.1).max(0.)
+        } else {
+            exceso(self.colocar(self.pliego(), self.zoom).1.1, self.caja.1)
+        };
+        if max <= 0. && !tira {
             return;
         }
-        let nueva = self.vista.1 + dy;
-        self.vista.1 = nueva.clamp(-ex, 0.);
+        // Al volver desde el límite, primero se deshace lo estirado.
+        let mut dy = dy;
+        if self.gesto.y != 0. && dedos {
+            let queda = self.gesto.y + dy;
+            if queda.signum() == self.gesto.y.signum() {
+                self.gesto.y = queda;
+                return cx.notify();
+            }
+            self.gesto.y = 0.;
+            dy = queda;
+        }
+        let ahora = if tira { self.tira_y } else { -self.vista.1 };
+        let destino = ahora - dy;
+        let dentro = destino.clamp(0., max);
         if dedos {
-            self.gesto.y = if nueva == self.vista.1 { 0. } else { self.gesto.y + nueva - self.vista.1 };
+            self.gesto.y = dentro - destino;
+        }
+        if !tira {
+            self.vista.1 = -dentro;
+        } else if dentro != ahora {
+            self.mover_tira(dentro - ahora, cx);
         }
         cx.notify();
     }
 
     /// Rueda de ratón con muescas: cada una pasa página, salvo que quede página por recorrer.
     fn muesca(&mut self, dx: f32, dy: f32, ahora: Instant, cx: &mut Context<Self>) {
-        let d = if dy.abs() >= dx.abs() { dy } else { dx };
+        let lateral = dx.abs() > dy.abs();
+        let d = if lateral { dx } else { dy };
         if self.modo == Modo::Tira {
             return self.mover_tira(-d * 1.6, cx);
         }
         let (_, total) = self.colocar(self.pliego(), self.zoom);
         let ex = exceso(total.1, self.caja.1);
-        let paso = if d < 0. { Paso::Siguiente } else { Paso::Anterior };
-        let queda = if d < 0. { self.vista.1 > -ex + 1. } else { self.vista.1 < -1. };
+        // Una rueda lateral señala un lado, y qué hay en ese lado depende del sentido de lectura.
+        let paso = match (lateral, d < 0.) {
+            (true, der) => self.direccion.paso(if der { Lado::Derecho } else { Lado::Izquierdo }),
+            (false, true) => Paso::Siguiente,
+            (false, false) => Paso::Anterior,
+        };
+        let queda = !lateral && if d < 0. { self.vista.1 > -ex + 1. } else { self.vista.1 < -1. };
+        let g = &mut self.gesto;
+        // Las ruedas finas mandan muchos pasos pequeños: se suman mientras no se pare de girar.
+        if g.rueda_en.is_none_or(|u| ahora - u > Duration::from_millis(400)) || g.rueda.signum() != d.signum() {
+            g.rueda = 0.;
+        }
+        g.rueda_en = Some(ahora);
         if ex > 0. && queda {
             self.vista.1 = (self.vista.1 + d * 1.6).clamp(-ex, 0.);
+            // Al llegar al borde hace falta otro giro para pasar de página.
             self.gesto.rueda = 0.;
-            self.gesto.rueda_en = Some(ahora);
+            self.gesto.paso_en = Some(ahora);
             return cx.notify();
         }
-        // Un respiro entre páginas: un giro largo de rueda no salta diez de golpe.
-        let g = &mut self.gesto;
-        let hace = g.rueda_en.map_or(Duration::MAX, |u| ahora - u);
-        if hace > Duration::from_millis(400) || g.rueda.signum() != d.signum() {
-            g.rueda = 0.;
-        }
         g.rueda += d;
-        if g.rueda.abs() >= LINEA * 0.9 && hace > Duration::from_millis(110) {
+        // Un respiro entre páginas: un giro largo de rueda no salta diez de golpe.
+        let libre = g.paso_en.is_none_or(|u| ahora - u > Duration::from_millis(110));
+        if g.rueda.abs() >= LINEA * 0.9 && libre {
             g.rueda = 0.;
-            g.rueda_en = Some(ahora);
-            self.desde_abajo = paso == Paso::Anterior && ex > 0.;
+            g.paso_en = Some(ahora);
+            self.desde_abajo = paso == Paso::Anterior && !lateral;
             self.paso(paso, cx);
         }
     }
@@ -337,7 +413,10 @@ impl Lector {
         if self.vuelo.is_some() {
             return;
         }
-        self.gesto.pellizco = !matches!(e.phase, TouchPhase::Ended | TouchPhase::Cancelled);
+        // Un movimiento nulo es como llega la cancelación en macOS.
+        let acaba = matches!(e.phase, TouchPhase::Ended | TouchPhase::Cancelled)
+            || (e.phase == TouchPhase::Moved && e.delta == 0.);
+        self.gesto.pellizco = !acaba;
         if e.delta != 0. {
             self.acercar(1. + e.delta, Some(e.position), cx);
         }
@@ -393,10 +472,10 @@ impl Lector {
     }
 
     pub(super) fn mover_raton(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.despertar_controles(e.position, cx);
+        sistema::mostrar_puntero();
         if !e.dragging() {
             self.gesto.raton = None;
-            return;
+            return self.despertar_controles(e.position, cx);
         }
         let Some(p) = &mut self.gesto.raton else { return };
         let d = e.position - p.inicio;
@@ -447,5 +526,12 @@ impl Lector {
     fn en_centro(&self, p: Point<Pixels>) -> bool {
         let f = f32::from(p.x) / self.caja.0.max(1.);
         (1. / 3.0..2. / 3.).contains(&f)
+    }
+}
+
+impl Lector {
+    /// Solo para pruebas: se comporta como si el sistema no avisara al levantar los dedos.
+    pub fn simular_sin_aviso(&mut self) {
+        self.gesto.sin_aviso = Some(true);
     }
 }

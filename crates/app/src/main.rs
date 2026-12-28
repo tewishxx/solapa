@@ -32,7 +32,11 @@ mod registro {
         fn flush(&self) {}
     }
     pub fn iniciar() {
-        let nivel = if std::env::var_os("SOLAPA_REGISTRO").is_some() { log::LevelFilter::Debug } else { log::LevelFilter::Warn };
+        let nivel = if std::env::var_os("SOLAPA_REGISTRO").is_some() {
+            log::LevelFilter::Debug
+        } else {
+            log::LevelFilter::Warn
+        };
         if log::set_logger(&Salida).is_ok() {
             log::set_max_level(nivel);
         }

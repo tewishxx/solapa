@@ -1,9 +1,9 @@
 //! Un volumen abierto en el lector.
 //!
 //! Si ya se abrió antes, su índice está guardado y se puede empezar a leer sin esperar al NAS.
-use super::{Evento, Motor, Receptor};
+use super::{Evento, Motor, Receptor, dato};
 use crate::{
-    biblioteca::{Clave, Volumen, almacen::Indice},
+    biblioteca::{Clave, Progreso, Volumen, almacen::Indice},
     cache::Clase,
     cancelacion::{AlSoltar, Cancelacion},
     comicinfo::ComicInfo,
@@ -16,6 +16,7 @@ use crate::{
 use futures_channel::oneshot;
 use parking_lot::Mutex;
 use std::{
+    collections::HashSet,
     ops::ControlFlow,
     sync::{
         Arc, Weak,
@@ -36,6 +37,10 @@ pub struct VolumenAbierto {
     /// Peticiones de páginas que todavía no han salido de un archivo sólido.
     esperando: Mutex<Vec<(usize, Aplazado)>>,
     extrayendo: AtomicBool,
+    /// Páginas que ya salieron en el recorrido actual de un archivo sólido.
+    entregadas: Mutex<HashSet<usize>>,
+    /// Progreso guardado de este contenido, aunque el archivo tuviera otro nombre.
+    pub progreso: Progreso,
     c: Cancelacion,
 }
 
@@ -88,6 +93,8 @@ impl Motor {
                     contenedor: Mutex::new(cont),
                     esperando: Mutex::default(),
                     extrayendo: AtomicBool::new(false),
+                    entregadas: Mutex::default(),
+                    progreso: dato(&m.datos).progreso.get(&huella).copied().unwrap_or_default(),
                     c: m.vida.hija(),
                 })
             };
@@ -117,6 +124,18 @@ impl Motor {
 }
 
 impl VolumenAbierto {
+    /// El lector se cierra: se deja de extraer y se libera a quien esperaba. No basta con soltarlo, porque
+    /// los trabajos en marcha también lo sujetan.
+    pub fn cerrar(&self) {
+        self.c.cancelar();
+        self.liberar(&Err(Fallo::Cancelado));
+    }
+
+    fn liberar(&self, r: &Resultado<()>) {
+        let quedan = std::mem::take(&mut *self.esperando.lock());
+        quedan.into_iter().for_each(|(_, f)| f(r));
+    }
+
     pub fn total(&self) -> usize {
         self.paginas.len()
     }
@@ -259,20 +278,49 @@ impl VolumenAbierto {
         if m.disco.tiene(Clase::Pagina, &self.huella.to_string(), &i.to_string()) {
             return self.despertar(i, &Ok(()));
         }
-        if !self.extrayendo.swap(true, Relaxed) {
-            let yo = self.clone();
-            m.plan.encolar(Turno::Extraccion, &self.c, move || {
-                let r = yo.extraer();
-                yo.extrayendo.store(false, Relaxed);
-                if let Err(f) = &r {
-                    log::info!("extracción detenida: {f}");
-                }
-                // Lo que siga esperando no estaba en el archivo o no se llegó a sacar.
-                let r = r.and(Err(Fallo::Danado("la página no está en el archivo".into())));
-                let quedan = std::mem::take(&mut *yo.esperando.lock());
-                quedan.into_iter().for_each(|(_, f)| f(&r));
-            });
+        self.lanzar_extraccion(m);
+    }
+
+    fn lanzar_extraccion(self: &Arc<Self>, m: &Arc<Motor>) {
+        if self.extrayendo.swap(true, Relaxed) {
+            return;
         }
+        let yo = self.clone();
+        m.plan.encolar(Turno::Extraccion, &self.c, move || {
+            /// Aunque el descompresor entre en pánico, nadie se queda esperando para siempre.
+            struct Fin(Arc<VolumenAbierto>, Resultado<()>);
+            impl Drop for Fin {
+                fn drop(&mut self) {
+                    self.0.extrayendo.store(false, Relaxed);
+                    self.0.liberar(&self.1);
+                }
+            }
+            let mut fin = Fin(yo, Err(Fallo::Danado("no se pudo descomprimir".into())));
+            fin.0.entregadas.lock().clear();
+            let r = fin.0.extraer();
+            if let Err(f) = &r {
+                log::info!("extracción detenida: {f}");
+            }
+            let falta = Fallo::Danado("la página no está en el archivo".into());
+            if r.is_ok() {
+                // Una página que sí salió, pero que la caché ya descartó, necesita otro recorrido.
+                let salieron = fin.0.entregadas.lock().clone();
+                let (otra_vez, no_estan): (Vec<_>, Vec<_>) =
+                    std::mem::take(&mut *fin.0.esperando.lock()).into_iter().partition(|(i, _)| salieron.contains(i));
+                no_estan.into_iter().for_each(|(_, f)| f(&Err(falta.clone())));
+                if !otra_vez.is_empty() {
+                    let yo = fin.0.clone();
+                    fin.1 = Err(falta);
+                    drop(fin);
+                    yo.esperando.lock().extend(otra_vez);
+                    if let Some(m) = yo.motor.upgrade() {
+                        yo.lanzar_extraccion(&m);
+                    }
+                    return;
+                }
+            }
+            fin.1 = r.and(Err(falta));
+        });
     }
 
     fn extraer(&self) -> Resultado<()> {
@@ -291,6 +339,7 @@ impl VolumenAbierto {
                         disco = Err(f);
                         return ControlFlow::Break(());
                     }
+                    self.entregadas.lock().insert(i);
                     self.despertar(i, &Ok(()));
                     m.avisar(Evento::Paginas(self.clave));
                 }

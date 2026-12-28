@@ -1,23 +1,32 @@
 //! Primera vez: encontrar el NAS, entrar y elegir carpetas. En menos de un minuto se ven portadas.
 use crate::{
     acciones as a,
-    componentes::{ConLetra, Peso, barra, boton, boton_icono, botones_ventana, campo},
+    componentes::{ConLetra, Peso, barra, boton, boton_icono, botones_ventana, campo, en_barra},
     diseno::{self, E1, E2, E3, E4, E6, E8, RADIO_CONTROL, RADIO_PANEL, tema},
     iconos::icono,
     textos,
 };
 use futures_util::StreamExt;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    ParentElement, PathPromptOptions, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
-    Window, div, img, px,
-    base::{Button, Checkbox, CheckboxIndicator, CheckboxState, input::{InputEvent, InputState}},
+    AnyElement, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, ParentElement, PathPromptOptions, Render, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Task, Window,
+    base::{
+        Button, Checkbox, CheckboxIndicator, CheckboxState,
+        input::{InputEvent, InputState},
+    },
+    div, img,
     prelude::FluentBuilder,
+    px,
 };
 use solapa_nucleo::{
     cancelacion::AlSoltar,
     fallo::Fallo,
-    fuente::{busqueda::Equipo, smb::{Acceso, Secreto}, unir},
+    fuente::{
+        busqueda::Equipo,
+        smb::{Acceso, Secreto},
+        unir,
+    },
     motor::Motor,
     orden::plegar,
 };
@@ -161,13 +170,8 @@ impl Asistente {
                             })
                             .map(|c| (c.clone(), String::new()))
                             .collect();
-                        yo.carpetas = Some(Carpetas {
-                            acceso,
-                            lista: compartidas.clone(),
-                            compartidas,
-                            en: None,
-                            marcadas,
-                        });
+                        yo.carpetas =
+                            Some(Carpetas { acceso, lista: compartidas.clone(), compartidas, en: None, marcadas });
                     }
                     Err(f) => yo.fallo = Some(f),
                 }
@@ -314,9 +318,14 @@ impl Asistente {
             .flex_col()
             .when(self.equipos.is_empty(), |d| {
                 d.child(
-                    div().h(px(40.)).px(E3).flex().items_center().letra(diseno::CUERPO).text_color(t.texto_3).child(
-                        if self.buscando { textos::buscando() } else { textos::nadie() },
-                    ),
+                    div()
+                        .h(px(40.))
+                        .px(E3)
+                        .flex()
+                        .items_center()
+                        .letra(diseno::CUERPO)
+                        .text_color(t.texto_3)
+                        .child(if self.buscando { textos::buscando() } else { textos::nadie() }),
                 )
             })
             .children(self.equipos.iter().take(5).enumerate().map(|(i, e)| {
@@ -415,7 +424,9 @@ impl Asistente {
         });
         let camino = c.en.as_ref().map(|(comp, r)| if r.is_empty() { comp.clone() } else { format!("{comp}/{r}") });
         let cubierta = |s: &Sitio| {
-            c.marcadas.iter().any(|(x, r)| *x == s.0 && *r != s.1 && (r.is_empty() || s.1.starts_with(&format!("{r}/"))))
+            c.marcadas
+                .iter()
+                .any(|(x, r)| *x == s.0 && *r != s.1 && (r.is_empty() || s.1.starts_with(&format!("{r}/"))))
         };
         let ocupado = self.trabajo.is_some();
         let mut lista = div()
@@ -430,7 +441,14 @@ impl Asistente {
             .when(ocupado, |d| d.opacity(0.6));
         if c.lista.is_empty() {
             lista = lista.child(
-                div().h(px(40.)).px(E3).flex().items_center().letra(diseno::CUERPO).text_color(t.texto_3).child(textos::sin_subcarpetas()),
+                div()
+                    .h(px(40.))
+                    .px(E3)
+                    .flex()
+                    .items_center()
+                    .letra(diseno::CUERPO)
+                    .text_color(t.texto_3)
+                    .child(textos::sin_subcarpetas()),
             );
         }
         for (i, n) in c.lista.iter().enumerate() {
@@ -476,18 +494,19 @@ impl Asistente {
                                     yo.update(cx, |yo, cx| yo.marcar(s.clone(), cx));
                                 }
                             })
-                            .child(CheckboxIndicator::new().when(si, |x| x.child(icono("visto", px(14.)).text_color(t.sobre_acento)))),
+                            .child(
+                                CheckboxIndicator::new()
+                                    .when(si, |x| x.child(icono("visto", px(14.)).text_color(t.sobre_acento))),
+                            ),
                     )
                     .child(icono("carpeta", px(18.)).text_color(t.texto_2))
                     .child(div().flex_1().truncate().child(n.clone()))
-                    .child(
-                        boton_icono(("entrar", i), "adelante", textos::entrar(), None, false, cx).on_click(cx.listener(
-                            move |yo, _, _, cx| {
-                                cx.stop_propagation();
-                                yo.entrar(Some(s2.clone()), cx);
-                            },
-                        )),
-                    ),
+                    .child(boton_icono(("entrar", i), "adelante", textos::entrar(), None, false, cx).on_click(
+                        cx.listener(move |yo, _, _, cx| {
+                            cx.stop_propagation();
+                            yo.entrar(Some(s2.clone()), cx);
+                        }),
+                    )),
             );
         }
         let ninguna = c.marcadas.is_empty();
@@ -510,7 +529,9 @@ impl Asistente {
                                 .on_click(cx.listener(move |yo, _, _, cx| yo.entrar(a.clone(), cx))),
                         )
                     })
-                    .child(div().truncate().child(camino.unwrap_or_else(|| textos::que_compartida_detalle().to_owned()))),
+                    .child(
+                        div().truncate().child(camino.unwrap_or_else(|| textos::que_compartida_detalle().to_owned())),
+                    ),
             )
             .child(lista)
             .children(self.pintar_fallo(cx))
@@ -518,11 +539,13 @@ impl Asistente {
                 div()
                     .flex()
                     .justify_between()
-                    .child(boton("otro-servidor", textos::volver(), Peso::Discreto, cx).on_click(cx.listener(|yo, _, _, cx| {
-                        yo.carpetas = None;
-                        yo.fallo = None;
-                        cx.notify();
-                    })))
+                    .child(boton("otro-servidor", textos::volver(), Peso::Discreto, cx).on_click(cx.listener(
+                        |yo, _, _, cx| {
+                            yo.carpetas = None;
+                            yo.fallo = None;
+                            cx.notify();
+                        },
+                    )))
                     .child(
                         boton("terminar", textos::ver_biblioteca(), Peso::Principal, cx)
                             .disabled(ninguna)
@@ -558,19 +581,25 @@ impl Render for Asistente {
             .child(
                 barra("asistente-barra", w)
                     .when(self.con_vuelta, |b| {
-                        b.child(
+                        b.child(en_barra(
                             boton_icono("asistente-volver", "volver", textos::volver(), Some("Esc"), false, cx)
                                 .on_click(cx.listener(|_, _, _, cx| cx.emit(Fin::Volver))),
-                        )
+                        ))
                     })
                     .child(div().flex_1())
                     .children(botones_ventana(w, cx)),
             )
             .child(
                 div().id("asistente-rollo").flex_1().min_h_0().overflow_y_scroll().child(
-                    div().min_h_full().flex().flex_col().items_center().justify_center().p(E8).pb(px(72.)).child(
-                        div().w(px(440.)).max_w_full().child(paso),
-                    ),
+                    div()
+                        .min_h_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .p(E8)
+                        .pb(px(72.))
+                        .child(div().w(px(440.)).max_w_full().child(paso)),
                 ),
             )
     }

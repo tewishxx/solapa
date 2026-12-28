@@ -6,9 +6,9 @@ use crate::{
     iconos::icono,
 };
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext, BoxShadow, Context, Div, ElementId, Entity, Focusable, FontWeight, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Window, WindowControlArea,
+    AnyElement, AnyView, App, AppContext, BoxShadow, Context, Div, ElementId, Entity, Focusable, FontWeight,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Render, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Window, WindowControlArea,
     base::{Button, Input, Switch, SwitchThumb, SwitchTrack, input::InputState},
     div, hsla, point,
     prelude::FluentBuilder,
@@ -194,8 +194,8 @@ pub fn segmentos<V: Copy + PartialEq + 'static>(
 ) -> Div {
     let t = tema(cx);
     let elegir = std::rc::Rc::new(elegir);
-    div().flex().flex_wrap().gap(px(2.)).p(px(2.)).rounded(px(8.)).bg(t.sobre).children(opciones.iter().enumerate().map(
-        |(i, (v, texto))| {
+    div().flex().flex_wrap().gap(px(2.)).p(px(2.)).rounded(px(8.)).bg(t.sobre).children(
+        opciones.iter().enumerate().map(|(i, (v, texto))| {
             let (v, elegir, si) = (*v, elegir.clone(), *v == actual);
             Button::new((id, i))
                 .accessibility_label(texto.clone())
@@ -216,8 +216,8 @@ pub fn segmentos<V: Copy + PartialEq + 'static>(
                 .focus_visible(move |s| s.border_color(t.acento_texto))
                 .on_click(move |_, w, cx| elegir(v, w, cx))
                 .child(texto.clone())
-        },
-    ))
+        }),
+    )
 }
 
 pub fn interruptor(
@@ -307,15 +307,7 @@ pub fn opcion(
 
 /// Superficie de menús y paneles flotantes.
 pub fn flotante(id: impl Into<ElementId>, t: Tema) -> Stateful<Div> {
-    div()
-        .id(id)
-        .occlude()
-        .p(E1)
-        .rounded(RADIO_PANEL)
-        .bg(t.elevada)
-        .border_1()
-        .border_color(t.borde)
-        .shadow(sombra())
+    div().id(id).occlude().p(E1).rounded(RADIO_PANEL).bg(t.elevada).border_1().border_color(t.borde).shadow(sombra())
 }
 
 pub fn separador(t: Tema) -> Div {
@@ -367,6 +359,11 @@ pub fn barra(id: &'static str, w: &Window) -> Stateful<Div> {
                 }
             })
         })
+}
+
+/// Un control dentro de una [`barra`]: sin esto, pulsarlo arrastraría la ventana.
+pub fn en_barra(e: impl IntoElement) -> Div {
+    div().flex_none().occlude().child(e)
 }
 
 /// Minimizar, ampliar y cerrar de Windows. En macOS los pone el sistema.

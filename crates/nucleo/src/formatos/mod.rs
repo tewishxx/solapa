@@ -108,7 +108,7 @@ pub fn es_imagen(nombre: &str) -> bool {
 
 /// ¿Es una página? Descarta la basura en cualquier nivel de carpetas.
 pub fn es_pagina(ruta: &str) -> bool {
-    es_imagen(ruta) && !ruta.split(['/', '\\']).any(es_basura)
+    es_imagen(ruta) && !ruta.split(['/', '\\']).filter(|p| !matches!(*p, "." | "..")).any(es_basura)
 }
 
 /// Ordena las páginas y devuelve `(nombres, posición original de cada una)`.

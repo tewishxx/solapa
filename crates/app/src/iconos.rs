@@ -56,6 +56,9 @@ impl AssetSource for Recursos {
 }
 
 pub fn icono(nombre: &str, lado: Pixels) -> Svg {
-    debug_assert!(TODOS.iter().any(|(n, _)| n.strip_prefix("iconos/").and_then(|n| n.strip_suffix(".svg")) == Some(nombre)), "icono desconocido: {nombre}");
+    debug_assert!(
+        TODOS.iter().any(|(n, _)| n.strip_prefix("iconos/").and_then(|n| n.strip_suffix(".svg")) == Some(nombre)),
+        "icono desconocido: {nombre}"
+    );
     svg().path(format!("iconos/{nombre}.svg")).size(lado).flex_none()
 }

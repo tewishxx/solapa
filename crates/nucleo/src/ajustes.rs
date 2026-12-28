@@ -79,6 +79,7 @@ pub struct Ajustes {
     pub orden: Orden,
     /// Posición y tamaño de la ventana: x, y, ancho, alto.
     pub ventana: Option<[f32; 4]>,
+    pub maximizada: bool,
 }
 
 impl Default for Ajustes {
@@ -96,6 +97,7 @@ impl Default for Ajustes {
             portada: 168.0,
             orden: Orden::default(),
             ventana: None,
+            maximizada: false,
         }
     }
 }

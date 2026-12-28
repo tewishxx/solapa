@@ -15,10 +15,15 @@ pub mod texturas;
 use acciones as a;
 use futures_util::StreamExt;
 use gpui_kit::{
-    App, AppContext, Bounds, TaskExt, Menu, MenuItem, Pixels, Size, TitlebarOptions, WindowBounds, WindowOptions, point, px, size,
+    App, AppContext, Bounds, Menu, MenuItem, Pixels, Size, TaskExt, TitlebarOptions, WindowBounds, WindowOptions,
+    point, px, size,
 };
 use raiz::Raiz;
-use solapa_nucleo::{ajustes::Ajustes, fallo::Fallo, motor::{Motor, Rutas}};
+use solapa_nucleo::{
+    ajustes::Ajustes,
+    fallo::Fallo,
+    motor::{Motor, Rutas},
+};
 
 pub const ID: &str = "app.solapa.Solapa";
 const TAMANO: Size<Pixels> = size(px(1240.), px(840.));
@@ -50,14 +55,17 @@ pub fn preparar(cx: &mut App) {
 }
 
 fn opciones(aj: &Ajustes, cx: &App) -> WindowOptions {
-    let limites = aj
-        .ventana
-        .map(|[x, y, w, h]| Bounds::new(point(px(x), px(y)), size(px(w).max(MINIMO.width), px(h).max(MINIMO.height))))
-        // Una ventana guardada en un monitor que ya no está no se recupera a ciegas.
-        .filter(|b| cx.displays().iter().any(|d| d.bounds().intersects(b)))
-        .unwrap_or_else(|| Bounds::centered(None, TAMANO, cx));
+    // Una ventana guardada en un monitor que ya no está no se recupera a ciegas.
+    let guardada = aj.ventana.and_then(|[x, y, w, h]| {
+        let b = Bounds::new(point(px(x), px(y)), size(px(w).max(MINIMO.width), px(h).max(MINIMO.height)));
+        let d = cx.displays().into_iter().find(|d| d.bounds().contains(&b.center()))?;
+        Some((b, d.id()))
+    });
+    let (limites, monitor) = guardada.map_or_else(|| (Bounds::centered(None, TAMANO, cx), None), |(b, d)| (b, Some(d)));
+    let ventana = if aj.maximizada { WindowBounds::Maximized } else { WindowBounds::Windowed };
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(limites)),
+        window_bounds: Some(ventana(limites)),
+        display_id: monitor,
         titlebar: Some(TitlebarOptions {
             title: Some("Solapa".into()),
             appears_transparent: true,
@@ -74,6 +82,7 @@ fn opciones(aj: &Ajustes, cx: &App) -> WindowOptions {
 pub fn abrir(rutas: Rutas) {
     gpui_kit::application().with_assets(iconos::Recursos).run(move |cx| {
         preparar(cx);
+        cx.set_app_identity(ID, "Solapa");
         cx.on_action(|_: &a::Salir, cx| cx.quit());
         cx.on_action(|_: &a::Ocultar, cx| cx.hide());
         cx.on_window_closed(|cx, _| {
@@ -105,12 +114,14 @@ pub fn abrir(rutas: Rutas) {
                 let m = motor.clone();
                 cx.on_app_quit(move |_| {
                     let m = m.clone();
-                    async move { m.guardar() }
+                    async move { m.cerrar() }
                 })
                 .detach();
                 let op = opciones(&aj, cx);
-                gpui_kit::open_window(op, cx, move |w, cx| cx.new(|cx| Raiz::nueva(motor, eventos.boxed(), true, w, cx)))
-                    .detach_and_log_err(cx);
+                gpui_kit::open_window(op, cx, move |w, cx| {
+                    cx.new(|cx| Raiz::nueva(motor, eventos.boxed(), true, w, cx))
+                })
+                .detach_and_log_err(cx);
             });
         })
         .detach();

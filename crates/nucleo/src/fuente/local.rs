@@ -44,9 +44,21 @@ impl Fuente for FuenteLocal {
         let mut lista = Vec::new();
         for e in std::fs::read_dir(self.resolver(ruta)?).map_err(|e| self.traducir(e))? {
             c.comprobar()?;
-            let Ok(e) = e else { continue };
+            // Un disco que se desconecta a mitad no puede parecer una carpeta con menos archivos.
+            let e = e.map_err(|e| self.traducir(e))?;
             // `metadata` de la ruta sigue enlaces; el escáner limita la profundidad.
-            let (Ok(m), Ok(nombre)) = (std::fs::metadata(e.path()), e.file_name().into_string()) else { continue };
+            let m = match std::fs::metadata(e.path()) {
+                Ok(m) => m,
+                // Un enlace roto o algo prohibido se salta, pero solo si el disco sigue ahí.
+                Err(f) if matches!(f.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied) => {
+                    if self.raiz.exists() {
+                        continue;
+                    }
+                    return Err(Fallo::SinConexion);
+                }
+                Err(f) => return Err(self.traducir(f)),
+            };
+            let Ok(nombre) = e.file_name().into_string() else { continue };
             lista.push(Entrada { nombre, es_carpeta: m.is_dir(), tam: m.len(), modificado: modificado(&m) });
         }
         Ok(lista)

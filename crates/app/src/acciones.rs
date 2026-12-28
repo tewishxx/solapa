@@ -4,12 +4,43 @@ use gpui_kit::{App, KeyBinding, actions};
 actions!(
     solapa,
     [
-        Salir, Ocultar, Minimizar, Ampliar, AbrirAjustes, BuscarCambios, IrABuscar, PantallaCompleta, Atras, Atajos,
+        Salir,
+        Ocultar,
+        Minimizar,
+        Ampliar,
+        AbrirAjustes,
+        BuscarCambios,
+        IrABuscar,
+        PantallaCompleta,
+        Atras,
+        Atajos,
         // Cuadrículas
-        Izquierda, Derecha, Arriba, Abajo, Inicio, Final, Abrir, Menu,
+        Izquierda,
+        Derecha,
+        Arriba,
+        Abajo,
+        Inicio,
+        Final,
+        Abrir,
+        Menu,
         // Lector
-        Siguiente, Anterior, LadoIzquierdo, LadoDerecho, Primera, Ultima, CambiarModo, CambiarSentido, CambiarAjuste,
-        Acercar, Alejar, TamanoNormal, Recortar, Desplazar, Miniaturas, Bajar, Subir,
+        Siguiente,
+        Anterior,
+        LadoIzquierdo,
+        LadoDerecho,
+        Primera,
+        Ultima,
+        CambiarModo,
+        CambiarSentido,
+        CambiarAjuste,
+        Acercar,
+        Alejar,
+        TamanoNormal,
+        Recortar,
+        Desplazar,
+        Miniaturas,
+        Bajar,
+        Subir,
     ]
 );
 
@@ -28,7 +59,8 @@ macro_rules! cmd {
 }
 
 pub fn instalar(cx: &mut App) {
-    let cuadricula = Some("Cuadricula");
+    // Solo la cuadrícula en sí: ni el buscador ni los botones de alrededor heredan estas teclas.
+    let cuadricula = Some("Rejilla");
     let lector = Some("Lector");
     cx.bind_keys([
         KeyBinding::new(cmd!("q"), Salir, None),
@@ -68,6 +100,8 @@ pub fn instalar(cx: &mut App) {
         KeyBinding::new("-", Alejar, lector),
         KeyBinding::new("0", TamanoNormal, lector),
         KeyBinding::new(cmd!("="), Acercar, lector),
+        // En un teclado español, «+» no necesita mayúsculas y «=» sí.
+        KeyBinding::new(cmd!("+"), Acercar, lector),
         KeyBinding::new(cmd!("-"), Alejar, lector),
         KeyBinding::new(cmd!("0"), TamanoNormal, lector),
         KeyBinding::new("f", PantallaCompleta, lector),

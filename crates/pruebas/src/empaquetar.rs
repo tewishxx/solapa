@@ -50,6 +50,7 @@ pub fn cb7(archivos: &[(String, Vec<u8>)]) -> Vec<u8> {
 }
 
 /// PDF con un JPEG por página. `moderno` usa tabla en flujo y objetos comprimidos; si no, la tabla clásica.
+#[expect(clippy::needless_range_loop, reason = "k es un número de objeto, no solo un índice")]
 pub fn pdf(jpegs: &[(Vec<u8>, u32, u32)], moderno: bool) -> Vec<u8> {
     let mut s = b"%PDF-1.5\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let n = jpegs.len();

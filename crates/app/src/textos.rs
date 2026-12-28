@@ -106,6 +106,8 @@ textos! {
     ajuste_original: "Tamaño original", "Actual size";
     izq_der: "De izquierda a derecha", "Left to right";
     der_izq: "De derecha a izquierda (manga)", "Right to left (manga)";
+    corto_occidental: "Occidental →", "Western →";
+    corto_manga: "← Manga (japonés)", "← Manga (Japanese)";
     sentido: "Sentido de lectura", "Reading direction";
     desplazar: "Desplazar el emparejado una página", "Shift page pairing by one";
     recortar: "Recortar márgenes", "Crop margins";
@@ -223,7 +225,8 @@ pub fn cache_usada(b: u64) -> String {
 }
 
 pub fn tamano(b: u64) -> String {
-    let (v, u) = if b >= 1 << 30 { (b as f64 / f64::from(1 << 30), "GB") } else { (b as f64 / f64::from(1 << 20), "MB") };
+    let (v, u) =
+        if b >= 1 << 30 { (b as f64 / f64::from(1 << 30), "GB") } else { (b as f64 / f64::from(1 << 20), "MB") };
     let s = if v >= 10.0 || v.fract() < 0.05 { format!("{v:.0}") } else { format!("{v:.1}") };
     let s = if en_ingles() { s } else { s.replace('.', ",") };
     format!("{s} {u}")
@@ -250,35 +253,74 @@ pub fn explicar(f: &Fallo) -> (String, String) {
     };
     match f {
         Fallo::NasNoEncontrado => p(
-            ("No se encuentra el NAS", "Comprueba que está encendido, que la dirección es correcta y que este equipo está en la misma red o en tu VPN."),
-            ("The NAS can't be found", "Check that it's on, that the address is right, and that this computer is on the same network or your VPN."),
+            (
+                "No se encuentra el NAS",
+                "Comprueba que está encendido, que la dirección es correcta y que este equipo está en la misma red o en tu VPN.",
+            ),
+            (
+                "The NAS can't be found",
+                "Check that it's on, that the address is right, and that this computer is on the same network or your VPN.",
+            ),
         ),
         Fallo::SmbDesactivado => p(
-            ("El NAS responde, pero SMB está desactivado", "En DSM, ve a Panel de control > Servicios de archivos > SMB y marca «Habilitar servicio SMB»."),
-            ("The NAS answers, but SMB is turned off", "In DSM, go to Control Panel > File Services > SMB and check “Enable SMB service”."),
+            (
+                "El NAS responde, pero SMB está desactivado",
+                "En DSM, ve a Panel de control > Servicios de archivos > SMB y marca «Habilitar servicio SMB».",
+            ),
+            (
+                "The NAS answers, but SMB is turned off",
+                "In DSM, go to Control Panel > File Services > SMB and check “Enable SMB service”.",
+            ),
         ),
         Fallo::CredencialesMalas => p(
-            ("El usuario o la contraseña no coinciden", "Son los mismos con los que entras en DSM. Si tu cuenta usa verificación en dos pasos, aquí basta la contraseña."),
-            ("The user name or password doesn't match", "They're the same ones you use to sign in to DSM. If your account uses two-step verification, the password alone is enough here."),
+            (
+                "El usuario o la contraseña no coinciden",
+                "Son los mismos con los que entras en DSM. Si tu cuenta usa verificación en dos pasos, aquí basta la contraseña.",
+            ),
+            (
+                "The user name or password doesn't match",
+                "They're the same ones you use to sign in to DSM. If your account uses two-step verification, the password alone is enough here.",
+            ),
         ),
         Fallo::SinPermiso => p(
-            ("Este usuario no puede ver la carpeta", "En DSM, ve a Panel de control > Carpeta compartida > Editar > Permisos y dale «Solo lectura»."),
-            ("This user can't see the folder", "In DSM, go to Control Panel > Shared Folder > Edit > Permissions and grant “Read only”."),
+            (
+                "Este usuario no puede ver la carpeta",
+                "En DSM, ve a Panel de control > Carpeta compartida > Editar > Permisos y dale «Solo lectura».",
+            ),
+            (
+                "This user can't see the folder",
+                "In DSM, go to Control Panel > Shared Folder > Edit > Permissions and grant “Read only”.",
+            ),
         ),
         Fallo::CompartidaNoExiste => p(
-            ("Esa carpeta compartida ya no está", "Puede que haya cambiado de nombre en el NAS. Elígela de nuevo en Ajustes."),
+            (
+                "Esa carpeta compartida ya no está",
+                "Puede que haya cambiado de nombre en el NAS. Elígela de nuevo en Ajustes.",
+            ),
             ("That shared folder is gone", "It may have been renamed on the NAS. Choose it again in Settings."),
         ),
         Fallo::SinConexion => p(
-            ("Se perdió la conexión con la biblioteca", "Solapa volverá a conectar en cuanto pueda. Lo que tengas descargado o en la caché se puede leer."),
-            ("The connection to your library was lost", "Solapa will reconnect as soon as it can. You can still read anything downloaded or cached."),
+            (
+                "Se perdió la conexión con la biblioteca",
+                "Solapa volverá a conectar en cuanto pueda. Lo que tengas descargado o en la caché se puede leer.",
+            ),
+            (
+                "The connection to your library was lost",
+                "Solapa will reconnect as soon as it can. You can still read anything downloaded or cached.",
+            ),
         ),
         Fallo::SinRespuesta => p(
-            ("El NAS está tardando en contestar", "Puede que esté despertando los discos. Espera unos segundos y prueba otra vez."),
+            (
+                "El NAS está tardando en contestar",
+                "Puede que esté despertando los discos. Espera unos segundos y prueba otra vez.",
+            ),
             ("The NAS is taking a while to answer", "It may be waking its disks. Wait a few seconds and try again."),
         ),
         Fallo::NoExiste => p(
-            ("El archivo ya no está en su sitio", "Puede que se haya movido o renombrado. Busca cambios en la biblioteca."),
+            (
+                "El archivo ya no está en su sitio",
+                "Puede que se haya movido o renombrado. Busca cambios en la biblioteca.",
+            ),
             ("The file isn't there anymore", "It may have been moved or renamed. Check the library for changes."),
         ),
         Fallo::Danado(_) => p(
@@ -286,15 +328,30 @@ pub fn explicar(f: &Fallo) -> (String, String) {
             ("The file is damaged", "Try copying it to the NAS again from the original."),
         ),
         Fallo::Cifrado => p(
-            ("El archivo está protegido con contraseña", "Solapa no abre archivos cifrados. Guárdalo sin contraseña para leerlo."),
-            ("The file is password-protected", "Solapa doesn't open encrypted files. Save it without a password to read it."),
+            (
+                "El archivo está protegido con contraseña",
+                "Solapa no abre archivos cifrados. Guárdalo sin contraseña para leerlo.",
+            ),
+            (
+                "The file is password-protected",
+                "Solapa doesn't open encrypted files. Save it without a password to read it.",
+            ),
         ),
         Fallo::NoCompatible(_) => p(
-            ("Este archivo no es un cómic que se pueda abrir", "Solapa abre CBZ, CBR, CB7 y PDF. Manda lo que hay dentro, no la extensión del nombre."),
-            ("This file isn't a comic Solapa can open", "Solapa opens CBZ, CBR, CB7 and PDF. What counts is what's inside, not the file name."),
+            (
+                "Este archivo no es un cómic que se pueda abrir",
+                "Solapa abre CBZ, CBR, CB7 y PDF. Manda lo que hay dentro, no la extensión del nombre.",
+            ),
+            (
+                "This file isn't a comic Solapa can open",
+                "Solapa opens CBZ, CBR, CB7 and PDF. What counts is what's inside, not the file name.",
+            ),
         ),
         Fallo::Excesivo(_) => p(
-            ("Es demasiado grande para abrirlo con seguridad", "Contiene una página o una estructura de tamaño desmedido. Puede estar dañado."),
+            (
+                "Es demasiado grande para abrirlo con seguridad",
+                "Contiene una página o una estructura de tamaño desmedido. Puede estar dañado.",
+            ),
             ("It's too large to open safely", "It contains a page or structure of excessive size. It may be damaged."),
         ),
         Fallo::SinPaginas => p(
@@ -302,8 +359,14 @@ pub fn explicar(f: &Fallo) -> (String, String) {
             ("It has no images", "The file opens, but there are no pages inside."),
         ),
         Fallo::Llavero(_) => p(
-            ("Falta la contraseña de este servidor", "El sistema no la tiene o no dejó leerla. Escríbela de nuevo en Ajustes."),
-            ("This server's password is missing", "The system doesn't have it or didn't allow access. Enter it again in Settings."),
+            (
+                "Falta la contraseña de este servidor",
+                "El sistema no la tiene o no dejó leerla. Escríbela de nuevo en Ajustes.",
+            ),
+            (
+                "This server's password is missing",
+                "The system doesn't have it or didn't allow access. Enter it again in Settings.",
+            ),
         ),
         Fallo::Disco(_) => p(
             ("No se pudo usar el disco de este equipo", "Comprueba que queda espacio libre y vuelve a intentarlo."),
@@ -329,10 +392,21 @@ mod pruebas {
     #[test]
     fn cada_fallo_tiene_un_mensaje_propio() {
         let todos = [
-            Fallo::NasNoEncontrado, Fallo::SmbDesactivado, Fallo::CredencialesMalas, Fallo::SinPermiso,
-            Fallo::CompartidaNoExiste, Fallo::SinConexion, Fallo::SinRespuesta, Fallo::NoExiste,
-            Fallo::Danado("x".into()), Fallo::Cifrado, Fallo::NoCompatible("x".into()), Fallo::Excesivo("x".into()),
-            Fallo::SinPaginas, Fallo::Llavero("x".into()), Fallo::Disco("x".into()),
+            Fallo::NasNoEncontrado,
+            Fallo::SmbDesactivado,
+            Fallo::CredencialesMalas,
+            Fallo::SinPermiso,
+            Fallo::CompartidaNoExiste,
+            Fallo::SinConexion,
+            Fallo::SinRespuesta,
+            Fallo::NoExiste,
+            Fallo::Danado("x".into()),
+            Fallo::Cifrado,
+            Fallo::NoCompatible("x".into()),
+            Fallo::Excesivo("x".into()),
+            Fallo::SinPaginas,
+            Fallo::Llavero("x".into()),
+            Fallo::Disco("x".into()),
         ];
         let titulos: std::collections::HashSet<_> = todos.iter().map(|f| explicar(f).0).collect();
         assert_eq!(titulos.len(), todos.len());

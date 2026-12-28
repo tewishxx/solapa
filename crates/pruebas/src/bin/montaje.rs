@@ -13,7 +13,8 @@ fn main() {
         })
         .collect();
     let alto = imgs.iter().map(RgbImage::height).max().unwrap_or(1) + 8;
-    let mut hoja = RgbImage::from_pixel(cols * (ancho + 8), (imgs.len() as u32).div_ceil(cols) * alto, image::Rgb([255, 0, 160]));
+    let mut hoja =
+        RgbImage::from_pixel(cols * (ancho + 8), (imgs.len() as u32).div_ceil(cols) * alto, image::Rgb([255, 0, 160]));
     for (n, i) in imgs.iter().enumerate() {
         let n = n as u32;
         imageops::overlay(&mut hoja, i, i64::from(n % cols * (ancho + 8)), i64::from(n / cols * alto));

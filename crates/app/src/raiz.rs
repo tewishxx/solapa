@@ -6,14 +6,13 @@ use crate::{
     biblioteca::{Biblioteca, Pide},
     diseno::{ANCHO_PANEL, ENTRAR, SALIR, Tema, curva_salida, tema},
     lector::{Lector, Origen, Salida},
-    texturas::Portadas,
     textos,
+    texturas::Portadas,
 };
 use futures_util::{StreamExt, stream::BoxStream};
 use gpui_kit::{
     AppContext, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, Render, Styled, Subscription, Window, WindowBounds, div, px,
-    prelude::FluentBuilder,
+    ParentElement, Pixels, Render, Styled, Subscription, Window, WindowBounds, div, prelude::FluentBuilder, px,
 };
 use solapa_nucleo::{
     biblioteca::Clave,
@@ -24,6 +23,9 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+
+/// En Windows, los botones de la ventana son nuestros y tienen que seguir a mano con el panel abierto.
+const BAJO_BARRA: Pixels = if cfg!(target_os = "macos") { px(0.) } else { crate::diseno::ALTO_BARRA };
 
 /// Al volver a la app después de este rato, se buscan cambios.
 const RANCIO: Duration = Duration::from_secs(10 * 60);
@@ -80,6 +82,8 @@ impl Raiz {
         let biblioteca = cx.new(|cx| Biblioteca::nueva(motor.clone(), portadas.clone(), w, cx));
         let suscripciones = vec![
             cx.subscribe_in(&biblioteca, w, Self::pide),
+            // Al desaparecer lo que tenía el foco (un botón de una barra que se esconde), el teclado no se pierde.
+            cx.on_focus_lost(w, |yo, w, cx| yo.enfocar(w, cx)),
             cx.observe_window_appearance(w, |yo, w, cx| {
                 Tema::aplicar(yo.motor.ajustes().tema, w.appearance(), cx);
             }),
@@ -89,10 +93,13 @@ impl Raiz {
                 }
             }),
             cx.observe_window_bounds(w, |yo, w, _| {
-                if let WindowBounds::Windowed(b) = w.window_bounds() {
-                    let v = [b.origin.x, b.origin.y, b.size.width, b.size.height].map(f32::from);
-                    yo.motor.cambiar_ajustes(|a| a.ventana = Some(v));
-                }
+                let (b, maximizada) = match w.window_bounds() {
+                    WindowBounds::Windowed(b) => (b, false),
+                    WindowBounds::Maximized(b) => (b, true),
+                    WindowBounds::Fullscreen(_) => return,
+                };
+                let v = [b.origin.x, b.origin.y, b.size.width, b.size.height].map(f32::from);
+                yo.motor.cambiar_ajustes(|a| (a.ventana, a.maximizada) = (Some(v), maximizada));
             }),
         ];
         cx.spawn_in(w, async move |yo, cx| {
@@ -123,6 +130,20 @@ impl Raiz {
             yo.buscar_cambios(false);
         }
         yo
+    }
+
+    /// Devuelve el foco a la pantalla que esté delante.
+    fn enfocar(&self, w: &mut Window, cx: &mut Context<Self>) {
+        let foco = if let Some((a, _)) = &self.asistente {
+            a.focus_handle(cx)
+        } else if let Some((l, _)) = &self.lector {
+            l.focus_handle(cx)
+        } else if let Some(p) = self.ajustes.as_ref().filter(|p| p.abierto) {
+            p.vista.focus_handle(cx)
+        } else {
+            self.biblioteca.focus_handle(cx)
+        };
+        foco.focus(w, cx);
     }
 
     fn buscar_cambios(&mut self, completo: bool) {
@@ -247,6 +268,7 @@ impl Raiz {
             Salida::Cerrado => {
                 self.lector = None;
                 self.descubrir = false;
+                crate::sistema::mostrar_puntero();
                 self.biblioteca.update(cx, |b, cx| {
                     b.en_vuelo = None;
                     cx.notify();
@@ -371,7 +393,7 @@ impl Render for Raiz {
             .size_full()
             .relative()
             .bg(t.fondo)
-            .font_family(if cfg!(windows) { "Segoe UI Variable" } else { ".SystemUIFont" })
+            .font_family(".SystemUIFont")
             .on_action(cx.listener(Self::atras))
             .on_action(cx.listener(|yo, _: &a::AbrirAjustes, w, cx| yo.abrir_ajustes(w, cx)))
             .on_action(cx.listener(|yo, _: &a::BuscarCambios, _, _| yo.buscar_cambios(true)))
@@ -385,16 +407,18 @@ impl Render for Raiz {
                         .id("velo")
                         .absolute()
                         .inset_0()
+                        .top(BAJO_BARRA)
                         .bg(t.velo.opacity(t.velo.a * p))
                         // Al cerrarse deja de estorbar aunque todavía se vea.
                         .when(abierto, |v| {
-                            v.occlude().on_mouse_down(MouseButton::Left, cx.listener(|yo, _, w, cx| yo.cerrar_ajustes(w, cx)))
+                            v.occlude()
+                                .on_mouse_down(MouseButton::Left, cx.listener(|yo, _, w, cx| yo.cerrar_ajustes(w, cx)))
                         }),
                 )
                 .child(
                     div()
                         .absolute()
-                        .top_0()
+                        .top(BAJO_BARRA)
                         .bottom_0()
                         .right(if reducido { px(0.) } else { -ANCHO_PANEL * (1. - p) })
                         .when(reducido, |v| v.opacity(p))

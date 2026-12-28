@@ -5,7 +5,14 @@ use crate::{
     formatos::{Tipo, pdf::abrir_pdf, reconocer},
 };
 use hayro::{RenderCache, RenderSettings, hayro_interpret::InterpreterSettings, hayro_syntax::page::Page};
+use parking_lot::Mutex;
 use std::{io::Cursor, sync::Arc};
+
+/// Las imágenes muy grandes se decodifican de una en una: varias a la vez agotarían la memoria.
+static GRANDES: Mutex<()> = Mutex::new(());
+const GRANDE: u64 = 20_000_000;
+/// JPEG XL trabaja en coma flotante y necesita varias copias: su tope es menor.
+const MAX_JXL: u64 = 30_000_000;
 
 fn roto(formato: &str) -> Fallo {
     Fallo::Danado(format!("la imagen {formato} no se puede leer"))
@@ -59,6 +66,8 @@ pub fn pagina(datos: Vec<u8>, p: Pedido) -> Resultado<ImagenLista> {
 
 /// Decodifica a tamaño completo, o a uno razonable si es PDF.
 pub fn imagen(datos: &[u8]) -> Resultado<Cruda> {
+    let pixeles = dimensiones(datos).map_or(0, |(w, h)| u64::from(w) * u64::from(h));
+    let _turno = (pixeles > GRANDE).then(|| GRANDES.lock());
     if datos.starts_with(&[0xff, 0xd8]) {
         jpeg(datos)
     } else if datos.starts_with(b"\xff\x0a") || datos.starts_with(b"\0\0\0\x0cJXL \r\n\x87\n") {
@@ -126,7 +135,7 @@ fn general(datos: &[u8]) -> Resultado<Cruda> {
 /// El papel es blanco: lo transparente se ve como papel.
 fn sobre_blanco(rgba: Vec<u8>) -> Vec<u8> {
     let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
-    for p in rgba.chunks_exact(4) {
+    for p in rgba.as_chunks::<4>().0 {
         let a = u32::from(p[3]);
         rgb.extend(p[..3].iter().map(|v| ((u32::from(*v) * a + 255 * (255 - a) + 127) / 255) as u8));
     }
@@ -135,9 +144,8 @@ fn sobre_blanco(rgba: Vec<u8>) -> Vec<u8> {
 
 fn avif(datos: &[u8]) -> Resultado<Cruda> {
     use avif_decode::Image;
-    if let Some((w, h)) = dimensiones(datos) {
-        comprobar(w, h)?;
-    }
+    let (w, h) = dimensiones(datos).ok_or_else(|| roto("AVIF"))?;
+    comprobar(w, h)?;
     let img =
         avif_decode::Decoder::from_avif(datos).and_then(avif_decode::Decoder::to_image).map_err(|_| roto("AVIF"))?;
     let a8 = |v: u16| (v >> 8) as u8;
@@ -162,11 +170,15 @@ fn avif(datos: &[u8]) -> Resultado<Cruda> {
 fn jxl(datos: &[u8]) -> Resultado<Cruda> {
     use jxl_oxide::{AllocTracker, EnumColourEncoding, JxlImage, RenderingIntent};
     let mut img = JxlImage::builder()
-        .alloc_tracker(AllocTracker::with_limit(MAX_PIXELES as usize * 16))
+        .alloc_tracker(AllocTracker::with_limit(MAX_JXL as usize * 20))
         .read(Cursor::new(datos))
         .map_err(|_| roto("JPEG XL"))?;
     let (ancho, alto) = (img.width(), img.height());
     comprobar(ancho, alto)?;
+    let extra = img.image_header().metadata.ec_info.len();
+    if u64::from(ancho) * u64::from(alto) > MAX_JXL || extra > 1 {
+        return Err(Fallo::Excesivo(format!("JPEG XL de {ancho}×{alto}")));
+    }
     img.request_color_encoding(EnumColourEncoding::srgb(RenderingIntent::Relative));
     let cuadro = img.render_frame(0).map_err(|_| roto("JPEG XL"))?.image_all_channels();
     let n = cuadro.channels();

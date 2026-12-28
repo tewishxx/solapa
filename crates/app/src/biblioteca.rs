@@ -5,24 +5,29 @@
 use crate::{
     acciones as a,
     componentes::{
-        ConLetra, Peso, barra, boton, boton_icono, botones_ventana, caja_texto, flotante, mensaje, opcion, pista,
-        segmentos,
+        ConLetra, Peso, barra, boton, boton_icono, botones_ventana, caja_texto, en_barra, flotante, mensaje, opcion,
+        pista, segmentos,
     },
     diseno::{
         self, ALTO_BARRA, E1, E2, E3, E6, FUNDIDO, HUECO_X, HUECO_Y, MARGEN, PIE_PORTADA, PORTADA_MAX, PORTADA_MIN,
         RADIO_PORTADA, Tema, tema,
     },
     iconos::icono,
-    texturas::{Portadas, Textura, cubrir},
     textos,
+    texturas::{Portadas, Textura, cubrir},
 };
 use gpui_kit::{
     AnyElement, AppContext, Bounds, Context, Corners, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
     IntoElement, MouseButton, ParentElement, Pixels, Point, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window, anchored, canvas, deferred, div, fill,
-    outline, point, px,
-    base::{Popover, Scrollbar, input::{InputEvent, InputState}, slider::{Slider, SliderEvent, SliderIndicator, SliderState, SliderThumb, SliderTrack}},
+    StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window, anchored,
+    base::{
+        Popover, Scrollbar,
+        input::{InputEvent, InputState},
+        slider::{Slider, SliderEvent, SliderIndicator, SliderState, SliderThumb, SliderTrack},
+    },
+    canvas, deferred, div, fill, outline, point,
     prelude::FluentBuilder,
+    px,
 };
 use solapa_nucleo::{
     ajustes::Orden,
@@ -326,6 +331,10 @@ impl Biblioteca {
         self.serie
     }
 
+    pub fn consulta(&self) -> &str {
+        &self.consulta
+    }
+
     pub fn lista(&self) -> &[Cosa] {
         &self.lista
     }
@@ -505,7 +514,15 @@ impl Biblioteca {
         )
     }
 
-    fn celda(&mut self, i: usize, cosa: Cosa, p: &Plano, siguiente: Option<Clave>, w: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn celda(
+        &mut self,
+        i: usize,
+        cosa: Cosa,
+        p: &Plano,
+        siguiente: Option<Clave>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let t = tema(cx);
         let d = self.datos(cosa, siguiente)?;
         let (x, y) = p.celda(i);
@@ -525,15 +542,19 @@ impl Biblioteca {
             Portada::Lista { color: [r, g, b], .. } => gpui_kit::rgb(u32::from_be_bytes([0, *r, *g, *b])).into(),
             _ => t.sobre,
         };
-        let cubierta = cubierta(Cubierta {
-            img,
-            color,
-            manga,
-            pulsada: self.pulsada == Some(cosa),
-            aro: if elegida || d.siguiente { Some(t.acento_texto) } else { None },
-            volando,
-            guardar: Some((self.huecos.clone(), cosa)),
-        }, t, cx.reduce_motion());
+        let cubierta = cubierta(
+            Cubierta {
+                img,
+                color,
+                manga,
+                pulsada: self.pulsada == Some(cosa),
+                aro: if elegida || d.siguiente { Some(t.acento_texto) } else { None },
+                volando,
+                guardar: Some((self.huecos.clone(), cosa)),
+            },
+            t,
+            cx.reduce_motion(),
+        );
         let grupo: SharedString = format!("celda-{i}").into();
         let largo = d.titulo.chars().count() as f32 * 6.6 > ancho;
         let nombre: SharedString = d.titulo.clone().into();
@@ -549,15 +570,21 @@ impl Biblioteca {
                 .top(px(y))
                 .w(px(ancho))
                 .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, cx.listener(move |yo, _, _, cx| {
-                    yo.pulsada = Some(cosa);
-                    yo.con_teclado = false;
-                    yo.elegida = Some(i);
-                    cx.notify();
-                }))
-                .on_mouse_down(MouseButton::Right, cx.listener(move |yo, e: &gpui_kit::MouseDownEvent, w, cx| {
-                    yo.abrir_menu(e.position, cosa, w, cx);
-                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |yo, _, _, cx| {
+                        yo.pulsada = Some(cosa);
+                        yo.con_teclado = false;
+                        yo.elegida = Some(i);
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |yo, e: &gpui_kit::MouseDownEvent, w, cx| {
+                        yo.abrir_menu(e.position, cosa, w, cx);
+                    }),
+                )
                 .on_click(cx.listener(move |yo, _, _, cx| yo.activar(cosa, cx)))
                 .child(
                     div()
@@ -592,20 +619,27 @@ impl Biblioteca {
                         })
                         .when_some(d.progreso.filter(|_| !volando), |x, f| {
                             x.child(
-                                div().absolute().left(px(6.)).right(px(6.)).bottom(px(6.)).h(px(4.)).rounded_full()
+                                div()
+                                    .absolute()
+                                    .left(px(6.))
+                                    .right(px(6.))
+                                    .bottom(px(6.))
+                                    .h(px(4.))
+                                    .rounded_full()
                                     .bg(gpui_kit::black().opacity(0.55))
                                     .child(div().h_full().w(gpui_kit::relative(f)).rounded_full().bg(t.acento)),
                             )
                         }),
                 )
                 .child(
-                    div()
-                        .pt(px(10.))
-                        .letra(diseno::CUERPO)
-                        .text_color(t.texto)
-                        .flex()
-                        .gap(E1)
-                        .child(div().id(("titulo", i)).min_w_0().truncate().child(nombre.clone()).when(largo, |x| x.tooltip(pista(nombre, None)))),
+                    div().pt(px(10.)).letra(diseno::CUERPO).text_color(t.texto).flex().gap(E1).child(
+                        div()
+                            .id(("titulo", i))
+                            .min_w_0()
+                            .truncate()
+                            .child(nombre.clone())
+                            .when(largo, |x| x.tooltip(pista(nombre, None))),
+                    ),
                 )
                 .child(
                     div()
@@ -636,10 +670,10 @@ impl Biblioteca {
         let yo = cx.entity();
         barra("arriba", w)
             .when(en_serie, |b| {
-                b.child(
+                b.child(en_barra(
                     boton_icono("atras", "volver", textos::biblioteca(), Some("Esc"), false, cx)
                         .on_click(cx.listener(|yo, _, _, cx| yo.abrir_serie(None, cx))),
-                )
+                ))
                 .child(div().letra(diseno::CUERPO).text_color(t.texto_2).child(textos::biblioteca()))
             })
             .when(!en_serie, |b| {
@@ -659,7 +693,7 @@ impl Biblioteca {
             })
             .child(div().flex_1())
             .children(self.estado_red(cx))
-            .child(
+            .child(en_barra(
                 Slider::new(&self.tamano).accessibility_label(textos::tamano_portadas()).w(px(92.)).child(
                     SliderTrack::new(&self.tamano)
                         .w_full()
@@ -667,21 +701,22 @@ impl Biblioteca {
                         .relative()
                         .flex()
                         .items_center()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(div().absolute().left_0().right_0().top(px(10.5)).h(px(3.)).rounded_full().bg(t.presion))
                         .child(SliderIndicator::new(&self.tamano).absolute().size_full())
                         .child(
                             SliderThumb::new(&self.tamano)
                                 .absolute()
                                 .top(px(6.))
-                                .left(gpui_kit::relative((self.ancho_deseado - PORTADA_MIN) / (PORTADA_MAX - PORTADA_MIN)))
+                                .left(gpui_kit::relative(
+                                    (self.ancho_deseado - PORTADA_MIN) / (PORTADA_MAX - PORTADA_MIN),
+                                ))
                                 .ml(px(-6.))
                                 .size(px(12.))
                                 .rounded_full()
                                 .bg(t.texto_2),
                         ),
                 ),
-            )
+            ))
             .when(!en_serie, |b| {
                 b.child(
                     Popover::new("orden")
@@ -694,30 +729,44 @@ impl Biblioteca {
                         .content(move |_, _, cx| {
                             let t = tema(cx);
                             let mut m = flotante("menu-orden", t).w(px(200.)).child(
-                                div().px(E2).py(E1).letra(diseno::LEYENDA).text_color(t.texto_3).child(textos::ordenar_por()),
+                                div()
+                                    .px(E2)
+                                    .py(E1)
+                                    .letra(diseno::LEYENDA)
+                                    .text_color(t.texto_3)
+                                    .child(textos::ordenar_por()),
                             );
                             for o in [Orden::Nombre, Orden::Incorporacion, Orden::UltimaLectura] {
                                 let yo = yo.clone();
-                                m = m.child(opcion(("orden", o as usize), nombre_orden(o), None, o == orden, cx).on_click(
-                                    cx.listener(move |menu, _, w, cx| {
-                                        yo.update(cx, |yo: &mut Self, cx| {
-                                            yo.orden = o;
-                                            yo.motor.cambiar_ajustes(|a| a.orden = o);
-                                            yo.rehacer();
-                                            cx.notify();
-                                        });
-                                        menu.dismiss(w, cx);
-                                    }),
-                                ));
+                                m = m.child(
+                                    opcion(("orden", o as usize), nombre_orden(o), None, o == orden, cx).on_click(
+                                        cx.listener(move |menu, _, w, cx| {
+                                            yo.update(cx, |yo: &mut Self, cx| {
+                                                yo.orden = o;
+                                                yo.motor.cambiar_ajustes(|a| a.orden = o);
+                                                yo.rehacer();
+                                                cx.notify();
+                                            });
+                                            menu.dismiss(w, cx);
+                                        }),
+                                    ),
+                                );
                             }
                             m
                         }),
                 )
             })
-            .child(
-                boton_icono("ajustes", "ajustes", textos::ajustes(), Some(if cfg!(target_os = "macos") { "⌘," } else { "Ctrl+," }), false, cx)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Pide::Ajustes))),
-            )
+            .child(en_barra(
+                boton_icono(
+                    "ajustes",
+                    "ajustes",
+                    textos::ajustes(),
+                    Some(if cfg!(target_os = "macos") { "⌘," } else { "Ctrl+," }),
+                    false,
+                    cx,
+                )
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(Pide::Ajustes))),
+            ))
             .children(botones_ventana(w, cx))
     }
 
@@ -827,13 +876,15 @@ impl Biblioteca {
                                     fav,
                                     cx,
                                 )
-                                .on_click(cx.listener(move |yo, _, _, _| yo.motor.cambiar_serie(id, |s| s.favorita = !fav))),
+                                .on_click(
+                                    cx.listener(move |yo, _, _, _| yo.motor.cambiar_serie(id, |s| s.favorita = !fav)),
+                                ),
                             )
-                            .child(
-                                boton_icono("mas", "mas", textos::mas(), None, false, cx).on_click(cx.listener(
-                                    move |yo, e: &gpui_kit::ClickEvent, w, cx| yo.abrir_menu(e.position(), Cosa::Serie(id), w, cx),
-                                )),
-                            ),
+                            .child(boton_icono("mas", "mas", textos::mas(), None, false, cx).on_click(cx.listener(
+                                move |yo, e: &gpui_kit::ClickEvent, w, cx| {
+                                    yo.abrir_menu(e.position(), Cosa::Serie(id), w, cx)
+                                },
+                            ))),
                     ),
             )
             .into_any_element()
@@ -852,23 +903,30 @@ impl Biblioteca {
         let algo = todos.iter().any(|v| c.progreso_de(v) != Progreso::default());
         let descargados = todos.iter().all(|v| v.descargado);
         let mut m = flotante("menu", t).w(px(270.)).track_focus(&foco).key_context("Menu");
-        let mut poner = |id: &'static str, dibujo, texto: &'static str, f: Box<dyn Fn(&mut Self)>, cx: &mut Context<Self>| {
-            m = std::mem::replace(&mut m, div().id("x")).child(opcion(id, texto, Some(dibujo), false, cx).on_click(
-                cx.listener(move |yo, _, w, cx| {
-                    f(yo);
-                    yo.menu = None;
-                    yo.foco.focus(w, cx);
-                    cx.notify();
-                }),
-            ));
-        };
+        let mut poner =
+            |id: &'static str, dibujo, texto: &'static str, f: Box<dyn Fn(&mut Self)>, cx: &mut Context<Self>| {
+                m = std::mem::replace(&mut m, div().id("x")).child(
+                    opcion(id, texto, Some(dibujo), false, cx).on_click(cx.listener(move |yo, _, w, cx| {
+                        f(yo);
+                        yo.menu = None;
+                        yo.foco.focus(w, cx);
+                        cx.notify();
+                    })),
+                );
+            };
         let k = vols.clone();
         if !leidos {
             poner("m-leido", "visto", textos::marcar_leido(), Box::new(move |yo| yo.motor.marcar_leido(&k, true)), cx);
         }
         let k = vols.clone();
         if algo {
-            poner("m-no", "volver", textos::marcar_sin_leer(), Box::new(move |yo| yo.motor.marcar_leido(&k, false)), cx);
+            poner(
+                "m-no",
+                "volver",
+                textos::marcar_sin_leer(),
+                Box::new(move |yo| yo.motor.marcar_leido(&k, false)),
+                cx,
+            );
         }
         let (id, fav) = (serie.id, serie.de.favorita);
         poner(
@@ -920,7 +978,11 @@ impl Biblioteca {
             mensaje(
                 "buscar",
                 textos::nada_coincide(),
-                if self.consulta.is_empty() { textos::quitar_filtros().to_owned() + "." } else { textos::sin_resultados(&recortado(&self.consulta)) },
+                if self.consulta.is_empty() {
+                    textos::quitar_filtros().to_owned() + "."
+                } else {
+                    textos::sin_resultados(&recortado(&self.consulta))
+                },
                 vec![
                     boton("quitar-filtros", textos::quitar_filtros(), Peso::Normal, cx)
                         .on_click(cx.listener(|yo, _, w, cx| {
@@ -972,7 +1034,15 @@ impl Biblioteca {
             .size_full()
             .relative()
             .overflow_hidden()
-            .child(div().absolute().left(px(MARGEN)).top(px(12.)).letra(diseno::CUERPO).text_color(t.texto_2).child(textos::mirando()))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(MARGEN))
+                    .top(px(12.))
+                    .letra(diseno::CUERPO)
+                    .text_color(t.texto_2)
+                    .child(textos::mirando()),
+            )
             .children((0..filas * r.columnas).map(|i| {
                 let y = 12. + TITULO_SECCION + (i / r.columnas) as f32 * r.alto_fila();
                 div()
@@ -1012,9 +1082,11 @@ struct Cubierta {
 
 /// La portada en su hueco: color dominante, imagen y un borde fino.
 fn cubierta(c: Cubierta, t: Tema, reducido: bool) -> impl IntoElement {
-    let llegada = c.img.as_ref().and_then(|(_, x)| *x).map_or(1., |x| {
-        (x.elapsed().as_secs_f32() / FUNDIDO.as_secs_f32()).min(1.)
-    });
+    let llegada = c
+        .img
+        .as_ref()
+        .and_then(|(_, x)| *x)
+        .map_or(1., |x| (x.elapsed().as_secs_f32() / FUNDIDO.as_secs_f32()).min(1.));
     let encoge = if c.pulsada && !reducido { 0.02 } else { 0. };
     let marco = move |b: Bounds<Pixels>| b.dilate(-(b.size.width * encoge / 2.));
     let esq = Corners::all(RADIO_PORTADA);
@@ -1088,7 +1160,11 @@ fn nombre_orden(o: Orden) -> &'static str {
 
 /// Para botones: los nombres de archivo pueden ser larguísimos.
 fn recortado(s: &str) -> String {
-    if s.chars().count() <= 40 { s.to_owned() } else { s.chars().take(38).collect::<String>().trim_end().to_owned() + "…" }
+    if s.chars().count() <= 40 {
+        s.to_owned()
+    } else {
+        s.chars().take(38).collect::<String>().trim_end().to_owned() + "…"
+    }
 }
 
 impl Render for Biblioteca {
@@ -1159,38 +1235,11 @@ impl Render for Biblioteca {
         let total = self.lista.len();
         div()
             .id("biblioteca")
-            .key_context("Cuadricula")
-            .track_focus(&self.foco)
             .size_full()
             .flex()
             .flex_col()
             .bg(t.fondo)
             .text_color(t.texto)
-            .on_action(cx.listener(|yo, _: &a::Izquierda, w, cx| yo.mover_foco(-1, 0, w, cx)))
-            .on_action(cx.listener(|yo, _: &a::Derecha, w, cx| yo.mover_foco(1, 0, w, cx)))
-            .on_action(cx.listener(|yo, _: &a::Arriba, w, cx| yo.mover_foco(0, -1, w, cx)))
-            .on_action(cx.listener(|yo, _: &a::Abajo, w, cx| yo.mover_foco(0, 1, w, cx)))
-            .on_action(cx.listener(|yo, _: &a::Inicio, w, cx| {
-                let p = yo.plano(f32::from(w.viewport_size().width));
-                yo.enfocar(0, &p, cx);
-            }))
-            .on_action(cx.listener(|yo, _: &a::Final, w, cx| {
-                let p = yo.plano(f32::from(w.viewport_size().width));
-                yo.enfocar((p.seguir + p.n).saturating_sub(1), &p, cx);
-            }))
-            .on_action(cx.listener(|yo, _: &a::Abrir, w, cx| {
-                let p = yo.plano(f32::from(w.viewport_size().width));
-                if let Some(c) = yo.elegida.and_then(|i| yo.cosa(&p, i)) {
-                    yo.activar(c, cx);
-                }
-            }))
-            .on_action(cx.listener(|yo, _: &a::Menu, w, cx| {
-                let p = yo.plano(f32::from(w.viewport_size().width));
-                if let Some(c) = yo.elegida.and_then(|i| yo.cosa(&p, i)) {
-                    let en = yo.huecos.borrow().get(&c).map_or_else(Point::default, |b| b.center());
-                    yo.abrir_menu(en, c, w, cx);
-                }
-            }))
             .on_action(cx.listener(|yo, _: &a::Atajos, _, cx| {
                 yo.atajos = !yo.atajos;
                 cx.notify();
@@ -1201,11 +1250,14 @@ impl Render for Biblioteca {
                 }
                 yo.busqueda.update(cx, |s, cx| s.focus(w, cx));
             }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|yo, _, _, cx| {
-                if yo.pulsada.take().is_some() {
-                    cx.notify();
-                }
-            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|yo, _, _, cx| {
+                    if yo.pulsada.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
             .child(self.cabecera(w, cx))
             .when(filtros, |x| {
                 x.child(
@@ -1238,13 +1290,53 @@ impl Render for Biblioteca {
                         ),
                 )
             })
-            .child(div().flex_1().min_h_0().child(cuerpo))
+            .child(
+                div()
+                    .id("cuerpo")
+                    .key_context("Rejilla")
+                    .track_focus(&self.foco)
+                    .flex_1()
+                    .min_h_0()
+                    .on_action(cx.listener(|yo, _: &a::Izquierda, w, cx| yo.mover_foco(-1, 0, w, cx)))
+                    .on_action(cx.listener(|yo, _: &a::Derecha, w, cx| yo.mover_foco(1, 0, w, cx)))
+                    .on_action(cx.listener(|yo, _: &a::Arriba, w, cx| yo.mover_foco(0, -1, w, cx)))
+                    .on_action(cx.listener(|yo, _: &a::Abajo, w, cx| yo.mover_foco(0, 1, w, cx)))
+                    .on_action(cx.listener(|yo, _: &a::Inicio, w, cx| {
+                        let p = yo.plano(f32::from(w.viewport_size().width));
+                        yo.enfocar(0, &p, cx);
+                    }))
+                    .on_action(cx.listener(|yo, _: &a::Final, w, cx| {
+                        let p = yo.plano(f32::from(w.viewport_size().width));
+                        yo.enfocar((p.seguir + p.n).saturating_sub(1), &p, cx);
+                    }))
+                    .on_action(cx.listener(|yo, _: &a::Abrir, w, cx| {
+                        // Con el foco en un botón de dentro, Intro y Espacio son suyos.
+                        if !yo.foco.is_focused(w) {
+                            return cx.propagate();
+                        }
+                        let p = yo.plano(f32::from(w.viewport_size().width));
+                        if let Some(c) = yo.elegida.and_then(|i| yo.cosa(&p, i)) {
+                            yo.activar(c, cx);
+                        }
+                    }))
+                    .on_action(cx.listener(|yo, _: &a::Menu, w, cx| {
+                        let p = yo.plano(f32::from(w.viewport_size().width));
+                        if let Some(c) = yo.elegida.and_then(|i| yo.cosa(&p, i)) {
+                            let en = yo.huecos.borrow().get(&c).map_or_else(Point::default, |b| b.center());
+                            yo.abrir_menu(en, c, w, cx);
+                        }
+                    }))
+                    .child(cuerpo),
+            )
             .children(self.pintar_menu(cx))
             .when(self.atajos, |x| {
-                x.child(crate::lector::hoja_atajos(cx).on_mouse_down(MouseButton::Left, cx.listener(|yo, _, _, cx| {
-                    yo.atajos = false;
-                    cx.notify();
-                })))
+                x.child(crate::lector::hoja_atajos(cx).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|yo, _, _, cx| {
+                        yo.atajos = false;
+                        cx.notify();
+                    }),
+                ))
             })
     }
 }

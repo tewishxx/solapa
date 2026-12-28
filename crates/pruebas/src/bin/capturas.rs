@@ -8,8 +8,14 @@ use solapa_nucleo::{
     lectura::Modo,
     motor::Rutas,
 };
-use solapa_pruebas::{biblioteca, ventana::{Opciones, Ventana}};
-use std::{path::{Path, PathBuf}, time::Duration};
+use solapa_pruebas::{
+    biblioteca,
+    ventana::{Opciones, Ventana},
+};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 const MS: fn(u64) -> Duration = Duration::from_millis;
 
@@ -68,10 +74,17 @@ fn normal(base: &Path, sal: &Path, tema: Tema, idioma: Idioma, sufijo: &str) {
         let a2 = a.clone();
         v.hasta("fallo de acceso", |_, cx| a2.read(cx).fallo().is_some());
         v.capturar(&s("02-bienvenida-error"));
-        if let (Ok(d), Ok(u), Ok(c)) =
-            (std::env::var("SOLAPA_SMB_DIRECCION"), std::env::var("SOLAPA_SMB_USUARIO"), std::env::var("SOLAPA_SMB_CLAVE"))
-        {
-            v.con(|w, cx| a.update(cx, |a, cx| { a.rellenar(&d, &u, &c, w, cx); a.conectar(cx) }));
+        if let (Ok(d), Ok(u), Ok(c)) = (
+            std::env::var("SOLAPA_SMB_DIRECCION"),
+            std::env::var("SOLAPA_SMB_USUARIO"),
+            std::env::var("SOLAPA_SMB_CLAVE"),
+        ) {
+            v.con(|w, cx| {
+                a.update(cx, |a, cx| {
+                    a.rellenar(&d, &u, &c, w, cx);
+                    a.conectar(cx)
+                })
+            });
             let a2 = a.clone();
             v.hasta("carpetas", |_, cx| a2.read(cx).eligiendo());
             v.capturar(&s("03-elegir-carpeta"));
@@ -87,10 +100,18 @@ fn normal(base: &Path, sal: &Path, tema: Tema, idioma: Idioma, sufijo: &str) {
     }
     listo(&mut v);
     // Algo de historia para que «Seguir leyendo» tenga sentido.
-    for (f, p, t) in [("Faro del Norte v01.cbz", 7, 24), ("La Niebla v01.cbz", 15, 24), ("Órbita Nueve v02.cbz", 1, 3), ("Trenes de Noche v01.cbz", 1, 3)] {
+    for (f, p, t) in [
+        ("Faro del Norte v01.cbz", 7, 24),
+        ("La Niebla v01.cbz", 15, 24),
+        ("Órbita Nueve v02.cbz", 1, 3),
+        ("Trenes de Noche v01.cbz", 1, 3),
+    ] {
         v.motor.anotar_pagina(clave(&v, f), p, t, false);
     }
-    v.motor.marcar_leido(&[clave(&v, "Órbita Nueve v01.cbz"), clave(&v, "Ciudad Cobre v01.cbz"), clave(&v, "Papel y Tinta v01.cbz")], true);
+    v.motor.marcar_leido(
+        &[clave(&v, "Órbita Nueve v01.cbz"), clave(&v, "Ciudad Cobre v01.cbz"), clave(&v, "Papel y Tinta v01.cbz")],
+        true,
+    );
     v.durante(MS(600));
     v.capturar(&s("05-biblioteca"));
     v.tecla("right");
@@ -106,7 +127,12 @@ fn normal(base: &Path, sal: &Path, tema: Tema, idioma: Idioma, sufijo: &str) {
     v.capturar(&s("08-busqueda"));
     v.con(|w, cx| b.update(cx, |b, cx| b.buscar("zzz", w, cx)));
     v.capturar(&s("09-sin-resultados"));
-    v.con(|w, cx| b.update(cx, |b, cx| { b.buscar("", w, cx); b.filtrar(Filtro::Todo, cx) }));
+    v.con(|w, cx| {
+        b.update(cx, |b, cx| {
+            b.buscar("", w, cx);
+            b.filtrar(Filtro::Todo, cx)
+        })
+    });
 
     let serie = v.motor.catalogo().serie_del_volumen(clave(&v, "Órbita Nueve v01.cbz")).expect("serie").id;
     v.con(|_, cx| b.update(cx, |b, cx| b.abrir_serie(Some(serie), cx)));

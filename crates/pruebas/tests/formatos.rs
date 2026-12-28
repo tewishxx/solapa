@@ -64,7 +64,9 @@ fn es_la_pagina(datos: Vec<u8>, n: u32, total: u32) {
     let esperada = pagina(n, total, 300, 450);
     let dif: u64 = i.tiras[0]
         .bgra
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .zip(esperada.pixels())
         .map(|(a, b)| u64::from(a[2].abs_diff(b[0])) + u64::from(a[1].abs_diff(b[1])) + u64::from(a[0].abs_diff(b[2])))
         .sum::<u64>()
@@ -283,4 +285,56 @@ fn imagen_cortada_se_ve_hasta_donde_llega() {
     let i = decodificar::imagen(&d).unwrap();
     assert_eq!((i.ancho, i.alto), (400, 600));
     assert!(imagen::preparar(&i, LIBRE).is_ok());
+}
+
+/// PDF que revientan a un visor ingenuo: `hayro` descomprime sin límite, así que hay que pararlos antes.
+#[test]
+fn bombas_en_pdf() {
+    use std::io::Write;
+    let zlib = |d: &[u8]| {
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+        z.write_all(d).unwrap();
+        z.finish().unwrap()
+    };
+    let con = |contenido: Vec<u8>, filtros: &str, imagen: &str| {
+        let mut s = b"%PDF-1.5\n".to_vec();
+        let mut pos = vec![0];
+        let objetos: Vec<Vec<u8>> = vec![
+            b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+            b"<</Type/Pages/Count 1/Kids[3 0 R]>>".to_vec(),
+            b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 10 10]/Contents 4 0 R/Resources<</XObject<</I 5 0 R>>>>>>"
+                .to_vec(),
+            [format!("<</Length {}{filtros}>>stream\n", contenido.len()).as_bytes(), &contenido, b"\nendstream"]
+                .concat(),
+            format!("<</Type/XObject/Subtype/Image{imagen}/ColorSpace/DeviceGray/Length 1>>stream\nx\nendstream")
+                .into_bytes(),
+        ];
+        for (i, o) in objetos.iter().enumerate() {
+            pos.push(s.len());
+            s.extend(format!("{} 0 obj\n", i + 1).bytes());
+            s.extend_from_slice(o);
+            s.extend_from_slice(b"\nendobj\n");
+        }
+        let x = s.len();
+        s.extend(b"xref\n0 6\n0000000000 65535 f \n");
+        pos[1..].iter().for_each(|p| s.extend(format!("{p:010} 00000 n \n").bytes()));
+        s.extend(format!("trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n{x}\n%%EOF").bytes());
+        s
+    };
+    let normal = "/Width 1/Height 1/BitsPerComponent 8";
+    let ceros = vec![b' '; 200 << 20];
+    let casos = [
+        ("flate enorme", con(zlib(&ceros), "/Filter/FlateDecode", normal)),
+        ("flate doble", con(zlib(&zlib(&ceros)), "/Filter[/FlateDecode/FlateDecode]", normal)),
+        ("imagen imposible", con(b"/I Do".to_vec(), "", "/Width 200000/Height 200000/BitsPerComponent 1")),
+        ("imagen en línea imposible", con(b"BI /W 200000 /H 200000 /BPC 1 /CS /G ID x EI".to_vec(), "", normal)),
+    ];
+    let c = Cancelacion::nueva();
+    for (nombre, d) in casos {
+        let t = std::time::Instant::now();
+        let r = abrir(d).and_then(|(a, _)| a.leer(0, &c));
+        assert!(matches!(r, Err(Fallo::Excesivo(_))), "{nombre}: {:?}", r.map(|b| b.len()));
+        assert!(t.elapsed().as_secs() < 5, "{nombre}: {:?}", t.elapsed());
+    }
+    assert!(abrir(con(b"/I Do".to_vec(), "", normal)).unwrap().0.leer(0, &c).is_ok(), "el normal se abre");
 }

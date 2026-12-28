@@ -170,7 +170,7 @@ mod pruebas {
         let (r, _) = correr(&f, &fichas, false);
         assert_eq!(*f.listadas.lock(), ["c", "c/B"], "la carpeta A no cambió y no se lista");
         assert!(r.unwrap().intactas.contains("c/A"));
-        correr(&f, &fichas, true);
+        assert!(correr(&f, &fichas, true).0.is_ok());
         assert_eq!(f.listadas.lock().len(), 3, "completo: se lista todo");
     }
 

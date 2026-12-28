@@ -14,6 +14,9 @@ use crate::{
 use sevenz_rust2::{Archive, ArchiveReader, Error, Password};
 use std::{collections::HashMap, ops::ControlFlow, sync::Arc};
 
+/// Todo lo que puede salir de un volumen descomprimido.
+const MAX_TOTAL: u64 = 16 << 30;
+
 pub struct Siete {
     archivo: Arc<dyn Archivo>,
     extremos: Arc<Extremos>,
@@ -88,7 +91,13 @@ impl Contenedor for Siete {
         r.set_thread_count(1);
         let pagina_de: HashMap<&str, usize> = self.paginas.iter().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
         let mut fallo = None;
+        let mut total = 0u64;
         r.for_each_entries(|e, datos| {
+            total = total.saturating_add(e.size());
+            if total > MAX_TOTAL {
+                fallo = Some(Fallo::Excesivo("el 7z se expande sin fin".into()));
+                return Ok(false);
+            }
             if let Err(f) = c.comprobar() {
                 fallo = Some(f);
                 return Ok(false);
@@ -112,9 +121,11 @@ impl Contenedor for Siete {
                     Err(_) => ControlFlow::Continue(()),
                 }
             } else {
-                // Hay que consumirlo para poder seguir, pero sin guardarlo ni dejar que crezca sin fin.
-                let tope = e.size().min(MAX_PAGINA * 4);
-                std::io::copy(&mut std::io::Read::take(datos, tope), &mut std::io::sink())?;
+                // La librería descomprime lo que se salta: si es desmedido, se abandona el archivo.
+                if e.size() > MAX_PAGINA {
+                    fallo = Some(Fallo::Excesivo("el 7z contiene un archivo enorme".into()));
+                    return Ok(false);
+                }
                 ControlFlow::Continue(())
             };
             Ok(sigue.is_continue())

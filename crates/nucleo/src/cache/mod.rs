@@ -164,10 +164,18 @@ impl Disco {
                 }
             }
         }
-        for r in sobran {
-            let _ = fs::remove_file(&r);
-            // Solo borra la carpeta si quedó vacía.
-            let _ = r.parent().map(fs::remove_dir);
+        self.borrar(sobran);
+    }
+
+    /// Borra archivos ya retirados del índice, salvo que entretanto alguien los haya vuelto a guardar.
+    fn borrar(&self, rutas: Vec<PathBuf>) {
+        for r in rutas {
+            let i = self.indice.lock();
+            if !i.fichas.contains_key(&r) {
+                let _ = fs::remove_file(&r);
+                // Solo borra la carpeta si quedó vacía.
+                let _ = r.parent().map(fs::remove_dir);
+            }
         }
     }
 
@@ -187,10 +195,7 @@ impl Disco {
             i.total = 0;
             i.fichas.drain().map(|(r, _)| r).collect()
         };
-        for r in rutas {
-            let _ = fs::remove_file(&r);
-            let _ = r.parent().map(fs::remove_dir);
-        }
+        self.borrar(rutas);
     }
 }
 

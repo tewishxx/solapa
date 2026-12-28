@@ -20,6 +20,12 @@ use std::{
 const MAX_ENTERO: u64 = 400 << 20;
 const MAX_OBJETOS: usize = 2_000_000;
 const MAX_POR_PAGINA: usize = 20_000;
+/// Elementos que se interpretan en un solo objeto. Un catálogo enorme de verdad ronda los cientos de miles.
+const MAX_ELEMENTOS: usize = 1_000_000;
+/// Un flujo estructural (índice, objetos comprimidos) no pasa de aquí ya descomprimido.
+const MAX_ESTRUCTURA: u64 = 64 << 20;
+/// Objetos que se recuerdan entre páginas.
+const MAX_MEMORIA_OBJETOS: usize = 96 << 20;
 
 pub struct Pdf {
     archivo: Arc<dyn Archivo>,
@@ -59,13 +65,17 @@ impl Pdf {
         if self.archivo.tam() > MAX_ENTERO {
             return Err(Fallo::Excesivo(format!("PDF de {} MB con estructura irregular", self.archivo.tam() >> 20)));
         }
-        let guardado = self.entero.lock().clone();
-        let datos = match guardado {
-            Some(d) => d,
-            None => {
-                let d = Arc::new(self.archivo.leer(0, self.archivo.tam() as usize, c)?);
-                *self.entero.lock() = Some(d.clone());
-                d
+        let datos = {
+            // El cerrojo se mantiene mientras se carga: dos páginas a la vez no traen dos copias de 400 MB.
+            let mut hueco = self.entero.lock();
+            match &*hueco {
+                Some(d) => d.clone(),
+                None => {
+                    let d = Arc::new(self.archivo.leer(0, self.archivo.tam() as usize, c)?);
+                    vigilar_todo(&d, c)?;
+                    *hueco = Some(d.clone());
+                    d
+                }
             }
         };
         f(&abrir_pdf(datos)?)
@@ -139,6 +149,7 @@ enum V {
 struct Lexico<'a> {
     b: &'a [u8],
     i: usize,
+    quedan: usize,
 }
 
 fn es_blanco(c: u8) -> bool {
@@ -150,7 +161,7 @@ fn es_delim(c: u8) -> bool {
 
 impl<'a> Lexico<'a> {
     fn nuevo(b: &'a [u8]) -> Self {
-        Self { b, i: 0 }
+        Self { b, i: 0, quedan: MAX_ELEMENTOS }
     }
 
     fn blancos(&mut self) {
@@ -195,9 +206,10 @@ impl<'a> Lexico<'a> {
     }
 
     fn valor(&mut self, fondo: u32) -> Option<V> {
-        if fondo > 64 {
+        if fondo > 64 || self.quedan == 0 {
             return None;
         }
+        self.quedan -= 1;
         self.blancos();
         let ini = self.i;
         match *self.b.get(self.i)? {
@@ -367,7 +379,24 @@ struct Disperso {
     arbol: u32,
     total: usize,
     cifrado: Option<(V, Option<V>)>,
-    memoria: Mutex<HashMap<u32, Objeto>>,
+    memoria: Mutex<Memoria>,
+}
+
+#[derive(Default)]
+struct Memoria {
+    objetos: HashMap<u32, Objeto>,
+    bytes: usize,
+    /// Contenedores ya abiertos: lo que no salió de ellos no está, y no hay que volver a descomprimirlos.
+    abiertos: HashSet<u32>,
+}
+
+impl Memoria {
+    fn guardar(&mut self, n: u32, o: Objeto) {
+        if self.bytes + o.crudo.len() <= MAX_MEMORIA_OBJETOS && !self.objetos.contains_key(&n) {
+            self.bytes += o.crudo.len() + 64;
+            self.objetos.insert(n, o);
+        }
+    }
 }
 
 fn roto(que: &str) -> Fallo {
@@ -413,7 +442,10 @@ fn descomprimir(v: &V, datos: &[u8]) -> Resultado<Vec<u8>> {
     }
     let mut s = Vec::new();
     // Un final dañado no impide usar lo ya descomprimido.
-    let _ = flate2::read::ZlibDecoder::new(datos).take(256 << 20).read_to_end(&mut s);
+    let _ = flate2::read::ZlibDecoder::new(datos).take(MAX_ESTRUCTURA + 1).read_to_end(&mut s);
+    if s.len() as u64 > MAX_ESTRUCTURA {
+        return Err(Fallo::Excesivo("un índice del PDF se expande sin fin".into()));
+    }
     let par = primero("DecodeParms");
     let par = |k: &str| par.as_ref().and_then(|p| p.get(k)).and_then(V::num);
     match par("Predictor").unwrap_or(1) {
@@ -456,6 +488,110 @@ fn descomprimir(v: &V, datos: &[u8]) -> Resultado<Vec<u8>> {
     }
 }
 
+/// `hayro` descomprime sin límite: aquí se rechaza lo que se expandiría hasta agotar la memoria.
+fn vigilar(v: &V, datos: Option<&[u8]>) -> Resultado<()> {
+    let bomba = || Fallo::Excesivo("una parte del PDF se expande sin fin".into());
+    let Some(datos) = datos else { return Ok(()) };
+    let campo = |a: &str, b: &str| v.get(a).or_else(|| v.get(b));
+    let es_imagen = campo("Subtype", "Subtype").is_some_and(|s| s.es("Image"));
+    if es_imagen {
+        let lado = |a, b| campo(a, b).and_then(V::num).and_then(|n| u64::try_from(n).ok());
+        match (lado("Width", "W"), lado("Height", "H")) {
+            (Some(w), Some(h)) if cabe(w, h) => {}
+            _ => return Err(Fallo::Excesivo("una imagen del PDF tiene un tamaño desmedido".into())),
+        }
+    }
+    let filtros: Vec<&V> = match campo("Filter", "F") {
+        Some(V::Lista(l)) => l.iter().collect(),
+        Some(f @ V::Nombre(_)) => vec![f],
+        // Un filtro en otro objeto es rarísimo y no se puede comprobar aquí.
+        Some(_) => return Err(roto("filtro indirecto")),
+        None => return if es_imagen { Ok(()) } else { sin_imagen_desmedida(datos) },
+    };
+    let es = |f: &V, a: &str, b: &str| f.es(a) || f.es(b);
+    let flate = filtros.iter().filter(|f| es(f, "FlateDecode", "Fl")).count();
+    let lzw = filtros.iter().filter(|f| es(f, "LZWDecode", "LZW")).count();
+    let rle = filtros.iter().filter(|f| es(f, "RunLengthDecode", "RL")).count();
+    // LZW expande hasta unas 2.700 veces y no hay con qué medirlo: solo se admite si es pequeño.
+    if flate + lzw + rle > 1 || (lzw > 0 && datos.len() > 128 << 10) {
+        return Err(bomba());
+    }
+    if flate == 1 {
+        let primero = filtros.first().is_some_and(|f| es(f, "FlateDecode", "Fl"));
+        if !primero {
+            // ASCII85 o hexadecimal delante: no se puede medir, así que se limita por el peor caso posible.
+            return if datos.len() < 256 << 10 { Ok(()) } else { Err(bomba()) };
+        }
+        let mut lector = flate2::read::ZlibDecoder::new(datos).take(MAX_PAGINA + 1);
+        if es_imagen {
+            // Deflate expande como mucho 1.032 veces: lo pequeño no hace falta medirlo.
+            if datos.len() as u64 * 1032 > MAX_PAGINA {
+                let n = std::io::copy(&mut lector, &mut std::io::sink()).unwrap_or(0);
+                if n > MAX_PAGINA {
+                    return Err(bomba());
+                }
+            }
+        } else {
+            let mut s = Vec::new();
+            let _ = lector.take(MAX_ESTRUCTURA + 1).read_to_end(&mut s);
+            if s.len() as u64 > MAX_ESTRUCTURA {
+                return Err(bomba());
+            }
+            return sin_imagen_desmedida(&s);
+        }
+    }
+    Ok(())
+}
+
+fn cabe(w: u64, h: u64) -> bool {
+    use crate::imagen::{MAX_LADO, MAX_PIXELES};
+    w <= u64::from(MAX_LADO) && h <= u64::from(MAX_LADO) && w * h <= MAX_PIXELES
+}
+
+/// Las imágenes también pueden ir escritas dentro del dibujo de la página: `BI /W 100 /H 100 … ID`.
+fn sin_imagen_desmedida(dibujo: &[u8]) -> Resultado<()> {
+    let mut desde = 0;
+    while let Some(p) = dibujo[desde..].windows(2).position(|v| v == b"BI") {
+        let ini = desde + p + 2;
+        desde = ini;
+        let mut l = Lexico { b: &dibujo[ini..], i: 0, quedan: 64 };
+        let (mut w, mut h) = (1, 1);
+        while let Some(V::Nombre(k)) = l.valor(60) {
+            let v = l.valor(60).and_then(|v| v.num()).and_then(|n| u64::try_from(n).ok());
+            match (k.as_slice(), v) {
+                (b"W" | b"Width", Some(n)) => w = n,
+                (b"H" | b"Height", Some(n)) => h = n,
+                _ => {}
+            }
+        }
+        if !cabe(w, h) {
+            return Err(Fallo::Excesivo("una imagen del PDF tiene un tamaño desmedido".into()));
+        }
+    }
+    Ok(())
+}
+
+/// Plan B: el archivo entero va a `hayro`, así que se vigila cada objeto que se reconozca en él.
+fn vigilar_todo(b: &[u8], c: &Cancelacion) -> Resultado<()> {
+    let mut i = 0;
+    while let Some(p) = b[i..].windows(4).position(|v| v == b" obj") {
+        let fin = i + p;
+        i = fin + 4;
+        c.comprobar()?;
+        let mut l = Lexico::nuevo(&b[i..]);
+        let Some(v) = l.valor(0) else { continue };
+        if l.consumir(b"stream") {
+            let datos = &b[i + l.i..];
+            let largo = v.get("Length").and_then(V::num).and_then(|n| usize::try_from(n).ok());
+            let datos = datos.get(..largo.unwrap_or(datos.len()).min(datos.len())).unwrap_or(datos);
+            let datos = datos.strip_prefix(b"\r").unwrap_or(datos);
+            vigilar(&v, Some(datos.strip_prefix(b"\n").unwrap_or(datos)))?;
+            i += largo.unwrap_or(0).min(b.len() - i);
+        }
+    }
+    Ok(())
+}
+
 impl Disperso {
     fn abrir(pdf: &Pdf, c: &Cancelacion) -> Resultado<Self> {
         let cola = &pdf.extremos.cola;
@@ -468,7 +604,7 @@ impl Disperso {
             arbol: 0,
             total: 0,
             cifrado: None,
-            memoria: Mutex::new(HashMap::new()),
+            memoria: Mutex::default(),
         };
         let (mut raiz, mut vistas) = (None, HashSet::new());
         let (mut encriptado, mut id) = (None, None);
@@ -594,7 +730,7 @@ impl Disperso {
             return Err(roto("W"));
         }
         let mut filas = datos.chunks_exact(ancho);
-        for par in indice.chunks_exact(2) {
+        for par in indice.as_chunks::<2>().0 {
             for n in par[0]..par[0].saturating_add(par[1]) {
                 let Some(f) = filas.next() else { return Ok(()) };
                 let campo = |i: usize, defecto: u64| {
@@ -613,7 +749,7 @@ impl Disperso {
     }
 
     fn objeto(&self, pdf: &Pdf, n: u32, c: &Cancelacion) -> Resultado<Objeto> {
-        if let Some(o) = self.memoria.lock().get(&n) {
+        if let Some(o) = self.memoria.lock().objetos.get(&n) {
             return Ok(o.clone());
         }
         let o = match self.tabla.get(&n).copied().unwrap_or(Lugar::Libre) {
@@ -634,8 +770,10 @@ impl Disperso {
                 if !matches!(self.tabla.get(&de), Some(Lugar::En { .. })) {
                     return Err(roto("contenedor de objetos"));
                 }
-                self.abrir_contenedor(pdf, de, c)?;
-                return self.memoria.lock().get(&n).cloned().ok_or_else(|| {
+                if !self.memoria.lock().abiertos.contains(&de) {
+                    self.abrir_contenedor(pdf, de, c)?;
+                }
+                return self.memoria.lock().objetos.get(&n).cloned().ok_or_else(|| {
                     log::debug!("objeto {n} ausente en el contenedor {de} (posición {indice})");
                     Fallo::NoExiste
                 });
@@ -643,7 +781,7 @@ impl Disperso {
         };
         // Las imágenes no se guardan: pesan y se usan una vez.
         if o.crudo.len() < 256 << 10 {
-            self.memoria.lock().insert(n, o.clone());
+            self.memoria.lock().guardar(n, o.clone());
         }
         Ok(o)
     }
@@ -662,7 +800,12 @@ impl Disperso {
                 dir.push((num, primero.saturating_add(d)));
             }
         }
+        // Las posiciones van en orden. Si se solapan, cada objeto arrastraría una copia de los demás.
+        if !dir.is_sorted_by(|a, b| a.1 < b.1) {
+            return Err(roto("objetos comprimidos solapados"));
+        }
         let mut memoria = self.memoria.lock();
+        memoria.abiertos.insert(de);
         for (i, (num, a)) in dir.iter().enumerate() {
             let b = dir.get(i + 1).map_or(datos.len(), |x| x.1).min(datos.len());
             // Solo cuenta si la tabla dice que la versión vigente es esta.
@@ -672,7 +815,7 @@ impl Disperso {
             let crudo = datos[*a..b].to_vec();
             if let Some(valor) = Lexico::nuevo(&crudo).valor(0) {
                 let o = Objeto { gen_: 0, crudo: Arc::new(crudo), valor: Arc::new(valor), flujo: None, suelto: false };
-                memoria.entry(*num).or_insert(o);
+                memoria.guardar(*num, o);
             }
         }
         Ok(())
@@ -757,6 +900,7 @@ impl Disperso {
                 }
             }
             let Some(n) = cola.pop_front() else { break };
+            c.comprobar()?;
             let o = if n == num {
                 pagina.clone()
             } else {
@@ -771,6 +915,7 @@ impl Disperso {
             if n != num && tipo.is_some_and(|t| t.es("Page") || t.es("Pages") || t.es("Catalog")) {
                 continue;
             }
+            vigilar(&o.valor, o.flujo.and_then(|i| o.crudo.get(i..)))?;
             o.valor.referencias(&mut refs);
             tabla.insert(n, (sal.len(), o.gen_));
             if o.suelto {
@@ -781,7 +926,7 @@ impl Disperso {
                 sal.extend_from_slice(&o.crudo);
                 sal.extend_from_slice(b"\nendobj\n");
             }
-            if sal.len() as u64 > MAX_PAGINA || tabla.len() > MAX_POR_PAGINA {
+            if sal.len() as u64 > MAX_PAGINA || vistos.len() > MAX_POR_PAGINA {
                 return Err(Fallo::Excesivo("una página del PDF es enorme".into()));
             }
         }

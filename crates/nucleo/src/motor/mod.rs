@@ -57,11 +57,6 @@ impl<T> Future for Receptor<T> {
 }
 
 impl<T> Receptor<T> {
-    /// El trabajo sigue aunque nadie espere el resultado.
-    fn dejar_correr(self) {
-        std::mem::forget(self);
-    }
-
     /// Para pruebas y bancos: bloquea hasta tener el resultado.
     pub fn esperar(self) -> Resultado<T> {
         struct Despertar(std::thread::Thread);
@@ -128,6 +123,9 @@ pub struct Motor {
     eventos: mpsc::UnboundedSender<Evento>,
     /// Cambios pendientes de guardar.
     lote: Mutex<Lote>,
+    /// Quien guarda, coge el lote y lo escribe sin que nadie se cuele: si no, lo viejo podría pisar a lo nuevo.
+    escribiendo: Mutex<()>,
+    ajustes_sucios: AtomicBool,
     guardado_pedido: AtomicBool,
     catalogo_pedido: AtomicBool,
     escaneos: Mutex<HashMap<u32, Cancelacion>>,
@@ -170,6 +168,8 @@ impl Motor {
             fuentes: Mutex::default(),
             eventos: tx,
             lote: Mutex::default(),
+            escribiendo: Mutex::new(()),
+            ajustes_sucios: AtomicBool::new(false),
             guardado_pedido: AtomicBool::new(false),
             catalogo_pedido: AtomicBool::new(false),
             escaneos: Mutex::default(),
@@ -188,6 +188,18 @@ impl Motor {
 
     fn avisar(&self, e: Evento) {
         let _ = self.eventos.unbounded_send(e);
+    }
+
+    /// Trabajo que sigue aunque nadie espere el resultado.
+    fn hacer(&self, t: Turno, f: impl FnOnce(&Arc<Self>) -> Resultado<()> + Send + 'static) {
+        let debil = self.yo.clone();
+        self.plan.encolar(t, &self.vida, move || {
+            if let Some(yo) = debil.upgrade()
+                && let Err(f) = f(&yo)
+            {
+                log::warn!("{f}");
+            }
+        });
     }
 
     /// Ejecuta `f` en un hilo del planificador y entrega el resultado.
@@ -236,6 +248,10 @@ impl Motor {
                 m.rehacer_catalogo();
             });
         }
+        self.pedir_guardado();
+    }
+
+    fn pedir_guardado(&self) {
         if !self.guardado_pedido.swap(true, Relaxed) {
             self.aplazar(Duration::from_millis(600), |m| m.guardar());
         }
@@ -251,13 +267,32 @@ impl Motor {
         });
     }
 
-    /// Escribe en disco lo pendiente. También se llama al cerrar.
+    /// Escribe en disco lo pendiente. Espera a que termine cualquier escritura anterior.
     pub fn guardar(&self) {
+        let _turno = self.escribiendo.lock();
         self.guardado_pedido.store(false, Relaxed);
         let lote = std::mem::take(&mut *dato(&self.lote));
         if let Err(f) = self.almacen.guardar(&lote) {
             log::error!("no se pudo guardar: {f}");
+            // Disco lleno, por ejemplo: se conserva para el próximo intento, sin pisar lo que haya llegado después.
+            let mut nuevo = dato(&self.lote);
+            let despues = std::mem::replace(&mut *nuevo, lote);
+            nuevo.anadir(despues);
         }
+        if self.ajustes_sucios.swap(false, Relaxed)
+            && let Err(f) = self.almacen.guardar_ajustes(&self.ajustes())
+        {
+            log::error!("no se pudieron guardar los ajustes: {f}");
+            self.ajustes_sucios.store(true, Relaxed);
+        }
+    }
+
+    /// Al salir de la app.
+    pub fn cerrar(&self) {
+        self.vida.cancelar();
+        self.guardar();
+        // Un cierre normal no cuenta como caída.
+        let _ = std::fs::remove_dir_all(self.rutas.datos.join("intentos"));
     }
 
     fn cambiar_volumen(&self, k: Clave, f: impl FnOnce(&mut Volumen)) -> Option<Arc<Volumen>> {
@@ -361,16 +396,15 @@ impl Motor {
         if a == antes {
             return;
         }
-        let tope = (a.tope_cache != antes.tope_cache).then_some(a.tope_cache);
-        let r = self.pedir(Turno::Miniatura, move |m, _| {
-            if let Some(t) = tope {
-                m.disco.cambiar_tope(t);
-            }
-            // Se guarda lo vigente, no lo que había al pedirlo: así el orden de los hilos no importa.
-            let a = m.ajustes();
-            m.almacen.guardar_ajustes(&a)
-        });
-        r.dejar_correr();
+        if a.tope_cache != antes.tope_cache {
+            self.hacer(Turno::Miniatura, move |m| {
+                m.disco.cambiar_tope(a.tope_cache);
+                Ok(())
+            });
+        }
+        // Mover la ventana cambia los ajustes muchas veces por segundo: se escriben juntos.
+        self.ajustes_sucios.store(true, Relaxed);
+        self.pedir_guardado();
     }
 
     pub fn tamano_cache(&self) -> u64 {
@@ -425,7 +459,7 @@ impl Motor {
         {
             log::warn!("la contraseña solo se recordará hasta cerrar la app: {f}");
         }
-        dato(&self.claves_en_memoria).insert((a.direccion.clone(), a.usuario.clone()), a.clave.clone());
+        dato(&self.claves_en_memoria).insert((Acceso::normalizar(&a.direccion), a.usuario.clone()), a.clave.clone());
     }
 
     pub fn agregar_nas(&self, a: Acceso, compartida: String, carpetas: Vec<String>) -> Receptor<u32> {
@@ -480,6 +514,8 @@ impl Motor {
         if let Some(c) = dato(&self.escaneos).remove(&id) {
             c.cancelar();
         }
+        // Un escaneo cancelado no avisa de que terminó: sin esto la interfaz seguiría «buscando».
+        self.avisar(Evento::Escaneo { biblioteca: id, activo: false, fallo: None });
         let mut origen = None;
         self.cambiar_ajustes(|a| {
             if let Some(i) = a.bibliotecas.iter().position(|b| b.id == id) {
@@ -504,8 +540,13 @@ impl Motor {
             l.quitar.extend(v.iter().map(|x| x.clave));
             v
         };
+        for v in &vols {
+            if let Some(c) = dato(&self.descargas).remove(&v.clave) {
+                c.cancelar();
+            }
+        }
         self.cambio();
-        let r = self.pedir(Turno::Miniatura, move |m, _| {
+        self.hacer(Turno::Miniatura, move |m| {
             for v in vols.iter().filter(|v| v.descargado) {
                 let _ = std::fs::remove_file(m.ruta_descarga(v.clave));
             }
@@ -520,7 +561,6 @@ impl Motor {
             }
             Ok(())
         });
-        r.dejar_correr();
     }
 
     fn fuente(&self, id: u32) -> Resultado<Arc<dyn Fuente>> {
@@ -688,7 +728,10 @@ impl Motor {
             dato(&m.descargas).remove(&k);
             match r {
                 Ok(()) => {
-                    m.cambiar_volumen(k, |v| v.descargado = true);
+                    // La biblioteca pudo quitarse mientras bajaba: no se deja un archivo huérfano.
+                    if m.cambiar_volumen(k, |v| v.descargado = true).is_none() {
+                        let _ = std::fs::remove_file(m.ruta_descarga(k));
+                    }
                 }
                 Err(Fallo::Cancelado) => {}
                 Err(f) => m.avisar(Evento::Descarga { volumen: k, hecho: 0, total: 1, fallo: Some(f) }),
@@ -701,11 +744,10 @@ impl Motor {
             c.cancelar();
         }
         self.cambiar_volumen(k, |v| v.descargado = false);
-        let r = self.pedir(Turno::Miniatura, move |m, _| {
+        self.hacer(Turno::Miniatura, move |m| {
             let _ = std::fs::remove_file(m.ruta_descarga(k));
             Ok(())
         });
-        r.dejar_correr();
     }
 
     fn descargar_ahora(&self, k: Clave, c: &Cancelacion) -> Resultado<()> {
@@ -760,7 +802,6 @@ impl Motor {
 
 impl Drop for Motor {
     fn drop(&mut self) {
-        self.vida.cancelar();
-        self.guardar();
+        self.cerrar();
     }
 }

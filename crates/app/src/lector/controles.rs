@@ -3,8 +3,8 @@
 use super::{Lector, Salida, paginas::Mini};
 use crate::{
     componentes::{
-        ConLetra, Peso, barra, boton, boton_icono, botones_ventana, flotante, interruptor, opcion, segmentos, separador,
-        sombra,
+        ConLetra, Peso, barra, boton, boton_icono, botones_ventana, en_barra, flotante, interruptor, opcion, segmentos,
+        separador, sombra,
     },
     diseno::{self, CALMA, E1, E2, E3, E4, E6, E8, ENTRAR, SALIR, curva_salida, tema},
     iconos::icono,
@@ -12,11 +12,15 @@ use crate::{
     texturas::cubrir,
 };
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Corners, Div, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
-    Point, ScrollDelta, StatefulInteractiveElement, Styled, Task, Window,
-    base::{Button, Popover, slider::{Slider, SliderIndicator, SliderThumb, SliderTrack}},
-    canvas, div, fill, point, px, size,
+    AnyElement, App, AppContext, Bounds, Context, Corners, Div, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Pixels, Point, ScrollDelta, StatefulInteractiveElement, Styled, Task, Window,
+    base::{
+        Button, Popover,
+        slider::{Slider, SliderIndicator, SliderThumb, SliderTrack},
+    },
+    canvas, div, fill, point,
     prelude::FluentBuilder,
+    px, size,
 };
 use solapa_nucleo::{
     ajustes::FondoLector,
@@ -36,7 +40,10 @@ pub struct Controles {
     fundido: Option<(f32, Instant)>,
     calma: Option<Task<()>>,
     raton: Option<Point<Pixels>>,
-    encima: bool,
+    /// No se esconden solos (pruebas y capturas).
+    fijos: bool,
+    /// Hay un menú abierto: la barra no puede irse y llevárselo.
+    menu: bool,
     atajos: bool,
     minis: bool,
     /// Miniatura en el centro de la tira; se mueve con la rueda.
@@ -74,24 +81,46 @@ impl Controles {
 impl Lector {
     pub(super) fn despertar_controles(&mut self, p: Point<Pixels>, cx: &mut Context<Self>) {
         // Al abrir, el ratón está quieto encima de la portada: eso no cuenta como moverlo.
-        let antes = self.controles.raton.replace(p);
-        if self.vuelo.is_some() || antes.is_none_or(|a| (a.x - p.x).abs() + (a.y - p.y).abs() < px(2.)) {
+        let antes = self.controles.raton;
+        if self.vuelo.is_some() || antes.is_none() {
+            self.controles.raton = Some(p);
             return;
         }
+        // La referencia solo cambia al superar el umbral: moverlo muy despacio también cuenta.
+        if antes.is_some_and(|a| (a.x - p.x).abs() + (a.y - p.y).abs() < px(3.)) {
+            return;
+        }
+        self.controles.raton = Some(p);
         self.mostrar_un_rato(cx);
     }
 
     fn mostrar_un_rato(&mut self, cx: &mut Context<Self>) {
         self.controles.poner(true);
+        let ventana = self.ventana;
         self.controles.calma = Some(cx.spawn(async move |yo, cx| {
-            cx.background_executor().timer(CALMA).await;
-            let _ = yo.update(cx, |yo: &mut Self, cx| {
-                if !yo.controles.encima && !yo.controles.atajos && !yo.fin {
+            loop {
+                cx.background_executor().timer(CALMA).await;
+                // Con el puntero sobre una barra se sigue esperando: se va a pulsar algo.
+                let raton = cx.update_window(ventana, |_, w, _| w.mouse_position()).ok();
+                let seguir = yo.update(cx, |yo: &mut Self, cx| {
+                    let encima = raton.is_some_and(|p| yo.sobre_barras(p));
+                    if encima || yo.controles.fijos || yo.controles.menu || yo.controles.atajos || yo.fin {
+                        return true;
+                    }
                     yo.esconder_controles(cx);
+                    false
+                });
+                if !matches!(seguir, Ok(true)) {
+                    break;
                 }
-            });
+            }
         }));
         cx.notify();
+    }
+
+    fn sobre_barras(&self, p: Point<Pixels>) -> bool {
+        let abajo = 48. + if self.controles.minis { ALTO_MINI + 34. } else { 0. };
+        p.y < diseno::ALTO_BARRA || p.y > px(self.caja.1 - abajo)
     }
 
     fn esconder_controles(&mut self, cx: &mut Context<Self>) {
@@ -109,7 +138,8 @@ impl Lector {
     }
 
     pub(super) fn alternar_miniaturas(&mut self, cx: &mut Context<Self>) {
-        self.controles.minis = !self.controles.minis;
+        // Con la barra escondida, pedir las miniaturas es enseñarlas.
+        self.controles.minis = !self.controles.minis || !self.controles.visible;
         self.controles.centro = None;
         self.mostrar_un_rato(cx);
     }
@@ -128,7 +158,7 @@ impl Lector {
         self.controles.minis = miniaturas;
         self.controles.visible = true;
         self.controles.opacidad = 1.;
-        self.controles.encima = true;
+        self.controles.fijos = true;
         cx.notify();
     }
 
@@ -158,12 +188,6 @@ impl Lector {
 
     fn arriba(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let t = tema(cx);
-        let encima = cx.listener(|yo: &mut Self, si: &bool, _, cx| {
-            yo.controles.encima = *si;
-            if !*si {
-                yo.mostrar_un_rato(cx);
-            }
-        });
         let modo = self.modo;
         let b_modo = |id, dibujo, nombre: &'static str, m: Modo, cx: &mut Context<Self>| {
             boton_icono(id, dibujo, nombre, Some("M"), modo == m, cx)
@@ -175,11 +199,10 @@ impl Lector {
                 .bg(t.superficie)
                 .border_b_1()
                 .border_color(t.borde)
-                .on_hover(encima)
-                .child(
+                .child(en_barra(
                     boton_icono("lector-atras", "volver", textos::volver(), Some("Esc"), false, cx)
                         .on_click(cx.listener(|yo, _, _, cx| yo.cerrar(cx))),
-                )
+                ))
                 .child(
                     div()
                         .flex_1()
@@ -188,18 +211,25 @@ impl Lector {
                         .gap(E2)
                         .letra(diseno::CUERPO)
                         .child(div().truncate().semi().text_color(t.texto).child(self.titulo.clone()))
-                        .child(div().flex_none().text_color(t.texto_2).child(self.subtitulo.clone())),
+                        .child(div().min_w_0().truncate().text_color(t.texto_2).child(self.subtitulo.clone())),
                 )
-                .child(b_modo("modo-unica", "unica", textos::modo_unica(), Modo::Unica, cx))
-                .child(b_modo("modo-doble", "doble", textos::modo_doble(), Modo::Doble, cx))
-                .child(b_modo("modo-tira", "tira", textos::modo_tira(), Modo::Tira, cx))
+                .child(en_barra(b_modo("modo-unica", "unica", textos::modo_unica(), Modo::Unica, cx)))
+                .child(en_barra(b_modo("modo-doble", "doble", textos::modo_doble(), Modo::Doble, cx)))
+                .child(en_barra(b_modo("modo-tira", "tira", textos::modo_tira(), Modo::Tira, cx)))
                 .child(div().w(px(1.)).h(px(18.)).mx(E1).bg(t.borde))
-                .child(self.menu_ajuste(cx))
-                .child(self.menu_opciones(cx))
-                .child(
-                    boton_icono("lector-completa", "completa", textos::pantalla_completa(), Some("F"), w.is_fullscreen(), cx)
-                        .on_click(|_, w, _| w.toggle_fullscreen()),
-                )
+                .child(en_barra(self.menu_ajuste(cx)))
+                .child(en_barra(self.menu_opciones(cx)))
+                .child(en_barra(
+                    boton_icono(
+                        "lector-completa",
+                        "completa",
+                        textos::pantalla_completa(),
+                        Some("F"),
+                        w.is_fullscreen(),
+                        cx,
+                    )
+                    .on_click(|_, w, _| w.toggle_fullscreen()),
+                ))
                 .children(botones_ventana(w, cx)),
         )
     }
@@ -214,6 +244,7 @@ impl Lector {
             Ajuste::Original => "original",
         };
         Popover::new("menu-ajuste")
+            .on_open_change(al_abrir(cx.entity()))
             .anchor(gpui_kit::Anchor::TopRight)
             .offset(E2)
             .trigger(boton_icono("lector-ajuste", dibujo, nombre_ajuste(actual), Some("A"), false, cx))
@@ -222,14 +253,12 @@ impl Lector {
                 let mut m = flotante("ajuste", t).w(px(230.));
                 for a in [Ajuste::Pantalla, Ajuste::Ancho, Ajuste::Alto, Ajuste::Original] {
                     let yo = yo.clone();
-                    m = m.child(
-                        opcion(("ajuste", a as usize), nombre_ajuste(a), None, a == actual, cx).on_click(cx.listener(
-                            move |menu, _, w, cx| {
-                                yo.update(cx, |yo, cx| yo.poner_ajuste(a, cx));
-                                menu.dismiss(w, cx);
-                            },
-                        )),
-                    );
+                    m = m.child(opcion(("ajuste", a as usize), nombre_ajuste(a), None, a == actual, cx).on_click(
+                        cx.listener(move |menu, _, w, cx| {
+                            yo.update(cx, |yo, cx| yo.poner_ajuste(a, cx));
+                            menu.dismiss(w, cx);
+                        }),
+                    ));
                 }
                 m
             })
@@ -240,6 +269,7 @@ impl Lector {
         let (dir, desplazar, recortar, fondo, brillo, doble) =
             (self.direccion, self.desplazar, self.recortar, self.fondo, self.brillo, self.modo == Modo::Doble);
         Popover::new("menu-opciones")
+            .on_open_change(al_abrir(cx.entity()))
             .anchor(gpui_kit::Anchor::TopRight)
             .offset(E2)
             .trigger(boton_icono("lector-opciones", "opciones", textos::opciones(), None, false, cx))
@@ -287,16 +317,16 @@ impl Lector {
                         div()
                             .flex()
                             .flex_col()
-                            .child(
-                                opcion("sentido-id", textos::izq_der(), None, !dir.invertida(), cx).on_click(
-                                    move |_, _, cx| y1.update(cx, |yo, cx| yo.poner_direccion(Direccion::IzquierdaADerecha, cx)),
-                                ),
-                            )
-                            .child(
-                                opcion("sentido-di", textos::der_izq(), None, dir.invertida(), cx).on_click(
-                                    move |_, _, cx| y2.update(cx, |yo, cx| yo.poner_direccion(Direccion::DerechaAIzquierda, cx)),
-                                ),
-                            ),
+                            .child(opcion("sentido-id", textos::izq_der(), None, !dir.invertida(), cx).on_click(
+                                move |_, _, cx| {
+                                    y1.update(cx, |yo, cx| yo.poner_direccion(Direccion::IzquierdaADerecha, cx))
+                                },
+                            ))
+                            .child(opcion("sentido-di", textos::der_izq(), None, dir.invertida(), cx).on_click(
+                                move |_, _, cx| {
+                                    y2.update(cx, |yo, cx| yo.poner_direccion(Direccion::DerechaAIzquierda, cx))
+                                },
+                            )),
                     )
                     .child(separador(t))
                     .when(doble, |d| {
@@ -314,13 +344,19 @@ impl Lector {
                     .child({
                         let y = yo.clone();
                         let v = |p: u32| (p, format!("{p} %").into());
-                        segmentos("brillo", &[v(100), v(85), v(70), v(55), v(40)], (brillo * 100.).round() as u32, cx, move |p, _, cx| {
-                            y.update(cx, |yo, cx| {
-                                yo.brillo = p as f32 / 100.;
-                                yo.motor.cambiar_ajustes(|a| a.brillo = p as f32 / 100.);
-                                cx.notify();
-                            });
-                        })
+                        segmentos(
+                            "brillo",
+                            &[v(100), v(85), v(70), v(55), v(40)],
+                            (brillo * 100.).round() as u32,
+                            cx,
+                            move |p, _, cx| {
+                                y.update(cx, |yo, cx| {
+                                    yo.brillo = p as f32 / 100.;
+                                    yo.motor.cambiar_ajustes(|a| a.brillo = p as f32 / 100.);
+                                    cx.notify();
+                                });
+                            },
+                        )
                     })
             })
     }
@@ -341,12 +377,6 @@ impl Lector {
             });
         }
         let ver = self.controles.minis;
-        let encima = cx.listener(|yo: &mut Self, si: &bool, _, cx| {
-            yo.controles.encima = *si;
-            if !*si {
-                yo.mostrar_un_rato(cx);
-            }
-        });
         let texto = textos::pagina_de(a + 1, (b > a && self.modo != Modo::Tira).then_some(b + 1), total);
         let recorrido = self.direccion.en_barra(if total > 1 { self.pagina as f32 / max } else { 1. });
         div().absolute().bottom_0().left_0().right_0().child(
@@ -356,7 +386,6 @@ impl Lector {
                 .bg(t.superficie)
                 .border_t_1()
                 .border_color(t.borde)
-                .on_hover(encima)
                 .when(ver, |d| d.child(self.miniaturas(cx)))
                 .child(
                     div()
@@ -394,9 +423,12 @@ impl Lector {
                                                     Bounds::new(point(x, b.center().y - px(1.5)), size(an, px(3.)))
                                                 };
                                                 let redondo = Corners::all(px(1.5));
-                                                w.paint_quad(fill(r(b.left(), b.size.width), t.presion).corner_radii(redondo));
+                                                w.paint_quad(
+                                                    fill(r(b.left(), b.size.width), t.presion).corner_radii(redondo),
+                                                );
                                                 let x = b.left() + b.size.width * recorrido;
-                                                let leido = if manga { r(x, b.right() - x) } else { r(b.left(), x - b.left()) };
+                                                let leido =
+                                                    if manga { r(x, b.right() - x) } else { r(b.left(), x - b.left()) };
                                                 w.paint_quad(fill(leido, t.acento).corner_radii(redondo));
                                             },
                                         )
@@ -433,13 +465,15 @@ impl Lector {
         // Centradas en la página actual, sin dejar hueco en los extremos.
         let c = self.controles.centro.unwrap_or(self.pagina as f32);
         let borde = (caben / 2. - 0.5).max(0.);
-        let c = if total as f32 <= caben { (total as f32 - 1.) / 2. } else { c.clamp(borde, total as f32 - 1. - borde) };
-        let rango = ((c - caben / 2. - 1.).floor().max(0.) as usize)..((c + caben / 2. + 2.).ceil() as usize).min(total);
+        let c =
+            if total as f32 <= caben { (total as f32 - 1.) / 2. } else { c.clamp(borde, total as f32 - 1. - borde) };
+        let rango =
+            ((c - caben / 2. - 1.).floor().max(0.) as usize)..((c + caben / 2. + 2.).ceil() as usize).min(total);
         self.podar_minis(&rango, cx);
         let visibles = self.visibles();
         let ancho = self.caja.0;
-        let mut fila = div().id("miniaturas").h(px(ALTO_MINI + 34.)).relative().overflow_hidden().on_scroll(cx.listener(
-            move |yo, e: &gpui_kit::ScrollEvent, _, cx| {
+        let mut fila = div().id("miniaturas").h(px(ALTO_MINI + 34.)).relative().overflow_hidden().on_scroll(
+            cx.listener(move |yo, e: &gpui_kit::ScrollEvent, _, cx| {
                 cx.stop_propagation();
                 let d = match e.delta {
                     ScrollDelta::Pixels(p) => f32::from(if p.x.abs() > p.y.abs() { p.x } else { p.y }) / PASO_MINI,
@@ -449,8 +483,8 @@ impl Lector {
                 let ahora = yo.controles.centro.unwrap_or(yo.pagina as f32);
                 yo.controles.centro = Some((ahora - d).clamp(0., total.saturating_sub(1) as f32));
                 cx.notify();
-            },
-        ));
+            }),
+        );
         for i in rango {
             let img = self.mini(i, cx);
             let rota = matches!(self.minis.get(&i), Some(Mini::Fallida));
@@ -480,7 +514,11 @@ impl Lector {
                                     m.pintar(b, cubrir(b, m.ancho, m.alto, manga), esq, w);
                                 }
                                 let grosor = if actual { px(2.) } else { px(1.) };
-                                w.paint_quad(gpui_kit::outline(b, aro, gpui_kit::BorderStyle::Solid).border_widths(grosor).corner_radii(esq));
+                                w.paint_quad(
+                                    gpui_kit::outline(b, aro, gpui_kit::BorderStyle::Solid)
+                                        .border_widths(grosor)
+                                        .corner_radii(esq),
+                                );
                             },
                         )
                         .w_full()
@@ -490,7 +528,13 @@ impl Lector {
                         div()
                             .letra(diseno::LEYENDA)
                             .font_features(diseno::cifras())
-                            .text_color(if rota { t.error } else if actual { t.acento_texto } else { t.texto_3 })
+                            .text_color(if rota {
+                                t.error
+                            } else if actual {
+                                t.acento_texto
+                            } else {
+                                t.texto_3
+                            })
                             .child((i + 1).to_string()),
                     ),
             );
@@ -561,6 +605,11 @@ impl Lector {
         let cat = self.motor.catalogo();
         let sig = self.siguiente_volumen().and_then(|k| cat.volumenes.get(&k).cloned());
         let manga = self.direccion.invertida();
+        if std::mem::take(&mut self.enfocar_fin) {
+            // Una sola vez: después, Tab es de la persona.
+            let foco = self.foco_fin.clone();
+            w.on_next_frame(move |w, cx| foco.focus(w, cx));
+        }
         let mut tarjeta = div()
             .occlude()
             .w(px(420.))
@@ -575,10 +624,6 @@ impl Lector {
         if let Some(v) = sig {
             let img = self.portadas.update(cx, |p, cx| p.obtener(v.clave, (120. * self.densidad) as u32, cx));
             let k = v.clave;
-            let foco = self.foco_fin.clone();
-            if !foco.is_focused(w) {
-                w.on_next_frame(move |w, cx| foco.focus(w, cx));
-            }
             tarjeta = tarjeta
                 .child(
                     canvas(
@@ -602,8 +647,12 @@ impl Lector {
                         .flex()
                         .flex_col()
                         .gap(E1)
-                        .child(div().letra(diseno::LEYENDA).semi().text_color(t.texto_3).child(textos::a_continuacion()))
-                        .child(div().letra(diseno::DESTACADO).semi().line_clamp(3).child(textos::etiqueta(&v.etiqueta())))
+                        .child(
+                            div().letra(diseno::LEYENDA).semi().text_color(t.texto_3).child(textos::a_continuacion()),
+                        )
+                        .child(
+                            div().letra(diseno::DESTACADO).semi().line_clamp(3).child(textos::etiqueta(&v.etiqueta())),
+                        )
                         .child(div().letra(diseno::CUERPO).text_color(t.texto_2).truncate().child(self.titulo.clone()))
                         .child(div().flex_1())
                         .child(
@@ -643,22 +692,40 @@ impl Lector {
             .flex()
             .items_center()
             .justify_center()
-            .on_mouse_down(MouseButton::Left, cx.listener(|yo, _, w, cx| {
-                cx.stop_propagation();
-                yo.atras(w, cx);
-            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|yo, _, w, cx| {
+                    cx.stop_propagation();
+                    yo.atras(w, cx);
+                }),
+            )
             .child(tarjeta.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
             .into_any_element()
     }
 
     fn hoja_atajos(&self, cx: &mut Context<Self>) -> AnyElement {
         hoja_atajos(cx)
-            .on_mouse_down(MouseButton::Left, cx.listener(|yo, _, _, cx| {
-                cx.stop_propagation();
-                yo.controles.atajos = false;
-                cx.notify();
-            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|yo, _, _, cx| {
+                    cx.stop_propagation();
+                    yo.controles.atajos = false;
+                    cx.notify();
+                }),
+            )
             .into_any_element()
+    }
+}
+
+/// Mientras haya un menú abierto los controles no se esconden.
+fn al_abrir(yo: gpui_kit::Entity<Lector>) -> impl Fn(&bool, &mut Window, &mut App) {
+    move |abierto, _, cx| {
+        yo.update(cx, |yo, cx| {
+            yo.controles.menu = *abierto;
+            if !abierto {
+                yo.mostrar_un_rato(cx);
+            }
+        });
     }
 }
 

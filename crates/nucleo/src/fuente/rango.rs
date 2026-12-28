@@ -58,6 +58,8 @@ impl Read for LectorRango {
         if salida.is_empty() || self.pos >= tam {
             return Ok(0);
         }
+        // También cuando se sirve desde memoria: un archivo pequeño puede dar trabajo para horas.
+        self.c.comprobar().map_err(crate::fallo::Fallo::en_io)?;
         let ini_cola = tam.saturating_sub(self.extremos.cola.len() as u64);
         for (origen, inicio) in
             [(&self.bufer, self.inicio), (&self.extremos.cabeza, 0), (&self.extremos.cola, ini_cola)]

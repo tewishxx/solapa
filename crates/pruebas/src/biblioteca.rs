@@ -130,7 +130,10 @@ pub fn dificil(raiz: &Path) -> std::io::Result<()> {
     let largo = "La extraordinariamente larga y a ratos inverosímil historia del farero que quiso contar todas las olas del norte";
     let sin_espacios = "Donaudampfschifffahrtsgesellschaftskapitaenswitwenrentenauszahlungsstelle";
     let cbz = |t: &str, n, w, h| empaquetar::cbz(&volumen(t, n, 2, w, h), CompressionMethod::Stored);
-    esc(format!("{largo}/{largo} - Edición integral definitiva remasterizada en color.cbz"), &cbz("Largo", 1, 300, 450))?;
+    esc(
+        format!("{largo}/{largo} - Edición integral definitiva remasterizada en color.cbz"),
+        &cbz("Largo", 1, 300, 450),
+    )?;
     esc(format!("{largo}/{largo} - Segunda parte.cbz"), &cbz("Largo", 2, 300, 450))?;
     esc(format!("{sin_espacios}.cbz"), &cbz("Uno", 1, 300, 450))?;
     esc("A/A.cbz".into(), &cbz("A", 0, 300, 450))?;

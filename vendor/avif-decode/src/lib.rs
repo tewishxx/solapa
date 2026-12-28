@@ -2,9 +2,9 @@
 //! Decoding is done by [rav1d](https://lib.rs/crates/rav1d), a Rust port of dav1d, so there's no C library to build.
 //!
 //! (an older version of this library supports libaom instead)
+use crate::color::MatrixCoefficients;
 use crate::image::{Planes, write_alpha8, write_alpha16};
 use crate::rav1d::Rav1dDecoder;
-use crate::color::MatrixCoefficients;
 use imgref::ImgVec;
 use rgb::*;
 use std::collections::TryReserveError;
@@ -13,8 +13,8 @@ use std::io;
 use quick_error::quick_error;
 
 mod color;
-mod rav1d;
 mod image;
+mod rav1d;
 
 quick_error! {
     #[derive(Debug)]
@@ -61,7 +61,6 @@ pub enum Image {
     Gray16(ImgVec<Gray<u16>>),
 }
 
-
 /// AVIF decoder + converter
 pub struct Decoder {
     decoder: Rav1dDecoder,
@@ -78,10 +77,7 @@ impl Decoder {
     pub fn from_reader<R: io::Read + ?Sized>(avif_file_data_reader: &mut R) -> Result<Self> {
         let avif = avif_parse::read_avif(avif_file_data_reader)?;
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(32);
-        Ok(Self {
-            avif,
-            decoder: Rav1dDecoder::new(threads)?,
-        })
+        Ok(Self { avif, decoder: Rav1dDecoder::new(threads)? })
     }
 
     #[inline(never)]
@@ -93,12 +89,12 @@ impl Decoder {
         let mut img = match color.planes()? {
             Planes::YuvPlanes8 { y, u, v, chroma_sampling } => {
                 color.yuv_to_rgb8(y, u, v, chroma_sampling, has_alpha)?
-            },
+            }
             Planes::Mono8(y) => color.yuv_to_gray8(y, has_alpha)?,
             Planes::Mono16(y, depth) => color.yuv_to_gray16(y, depth, has_alpha)?,
             Planes::YuvPlanes16 { y, u, v, chroma_sampling, depth } => {
                 color.yuv_to_rgb16(y, u, v, depth, chroma_sampling, has_alpha)?
-            },
+            }
         };
         let color_mc = color.matrix_coefficients().unwrap_or(MatrixCoefficients::Identity);
 
@@ -107,16 +103,17 @@ impl Decoder {
             drop(alpha_av1);
             let range = alpha.range();
             if let Some(alpha_mc) = alpha.matrix_coefficients().filter(|&mc| mc != MatrixCoefficients::Identity)
-                && color_mc != alpha_mc {
+                && color_mc != alpha_mc
+            {
                 return Err(Error::Unsupported("alpha image has color info"));
             }
             match alpha.planes()? {
                 Planes::YuvPlanes8 { y, .. } | Planes::Mono8(y) => {
                     write_alpha8(&mut img, y, range, self.avif.premultiplied_alpha)?;
-                },
+                }
                 Planes::YuvPlanes16 { y, depth, .. } | Planes::Mono16(y, depth) => {
                     write_alpha16(&mut img, y, depth, range, self.avif.premultiplied_alpha)?;
-                },
+                }
             }
         } else if has_alpha {
             return Err(Error::InternalError("alpha item missing"));

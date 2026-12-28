@@ -87,8 +87,15 @@ pub fn cubrir(hueco: Bounds<Pixels>, ancho: u32, alto: u32, manga: bool) -> Boun
 
 enum Estado {
     /// Soltar la tarea cancela la petición.
-    Pidiendo { _tarea: Task<()>, desde: Instant, previa: Option<Textura> },
-    Lista { t: Textura, llegada: Option<Instant> },
+    Pidiendo {
+        _tarea: Task<()>,
+        desde: Instant,
+        previa: Option<Textura>,
+    },
+    Lista {
+        t: Textura,
+        llegada: Option<Instant>,
+    },
     Fallida,
 }
 

@@ -7,9 +7,8 @@ use crate::{
 };
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled, Task, Window, div, px,
-    base::input::InputState,
-    prelude::FluentBuilder,
+    IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled, Task, Window, base::input::InputState, div,
+    prelude::FluentBuilder, px,
 };
 use solapa_nucleo::{
     ajustes::{Idioma, Origen, Tema as Preferencia},
@@ -91,15 +90,8 @@ impl Ajustes {
             let id = b.id;
             let smb = matches!(b.origen, Origen::Smb { .. });
             let fallo = self.fallos.get(&id).map(textos::explicar);
-            let mut caja = div()
-                .rounded(RADIO_PANEL)
-                .border_1()
-                .border_color(t.borde)
-                .p(E3)
-                .flex()
-                .flex_col()
-                .gap(E2)
-                .child(
+            let mut caja =
+                div().rounded(RADIO_PANEL).border_1().border_color(t.borde).p(E3).flex().flex_col().gap(E2).child(
                     div()
                         .flex()
                         .items_center()
@@ -112,20 +104,34 @@ impl Ajustes {
                                 .flex()
                                 .flex_col()
                                 .child(div().truncate().letra(diseno::CUERPO).semi().child(b.nombre()))
-                                .child(div().truncate().letra(diseno::LEYENDA).text_color(t.texto_3).child(match &b.origen {
-                                    Origen::Local { ruta } => ruta.clone(),
-                                    Origen::Smb { .. } => b
-                                        .carpetas
-                                        .iter()
-                                        .map(|c| if c.is_empty() { textos::toda_carpeta().to_owned() } else { c.clone() })
-                                        .collect::<Vec<_>>()
-                                        .join(", "),
-                                })),
+                                .child(
+                                    div().truncate().letra(diseno::LEYENDA).text_color(t.texto_3).child(
+                                        match &b.origen {
+                                            Origen::Local { ruta } => ruta.clone(),
+                                            Origen::Smb { .. } => b
+                                                .carpetas
+                                                .iter()
+                                                .map(|c| {
+                                                    if c.is_empty() {
+                                                        textos::toda_carpeta().to_owned()
+                                                    } else {
+                                                        c.clone()
+                                                    }
+                                                })
+                                                .collect::<Vec<_>>()
+                                                .join(", "),
+                                        },
+                                    ),
+                                ),
                         ),
                 );
             if let Some((titulo, detalle)) = fallo {
                 caja = caja.child(
-                    div().letra(diseno::LEYENDA).text_color(t.error).child(titulo).child(div().text_color(t.texto_2).child(detalle)),
+                    div()
+                        .letra(diseno::LEYENDA)
+                        .text_color(t.error)
+                        .child(titulo)
+                        .child(div().text_color(t.texto_2).child(detalle)),
                 );
             }
             caja = if self.quitando == Some(id) {
@@ -142,12 +148,12 @@ impl Ajustes {
                                 .flex()
                                 .justify_end()
                                 .gap(E2)
-                                .child(boton(("no", id as usize), textos::cancelar(), Peso::Discreto, cx).on_click(cx.listener(
-                                    |yo, _, _, cx| {
+                                .child(boton(("no", id as usize), textos::cancelar(), Peso::Discreto, cx).on_click(
+                                    cx.listener(|yo, _, _, cx| {
                                         yo.quitando = None;
                                         cx.notify();
-                                    },
-                                )))
+                                    }),
+                                ))
                                 .child(
                                     boton(("si", id as usize), textos::quitar(), Peso::Normal, cx)
                                         .text_color(t.error)
@@ -168,11 +174,13 @@ impl Ajustes {
                             .flex()
                             .justify_end()
                             .gap(E2)
-                            .child(boton("clave-no", textos::cancelar(), Peso::Discreto, cx).on_click(cx.listener(|yo, _, _, cx| {
-                                yo.clave = None;
-                                yo.fallo = None;
-                                cx.notify();
-                            })))
+                            .child(boton("clave-no", textos::cancelar(), Peso::Discreto, cx).on_click(cx.listener(
+                                |yo, _, _, cx| {
+                                    yo.clave = None;
+                                    yo.fallo = None;
+                                    cx.notify();
+                                },
+                            )))
                             .child(
                                 boton(
                                     "clave-si",
@@ -192,7 +200,8 @@ impl Ajustes {
                         .when(smb, |x| {
                             x.child(boton(("clave", id as usize), textos::clave_nueva(), Peso::Discreto, cx).on_click(
                                 cx.listener(move |yo, _, w, cx| {
-                                    let campo = cx.new(|cx| InputState::new(w, cx).masked(true).placeholder(textos::clave()));
+                                    let campo =
+                                        cx.new(|cx| InputState::new(w, cx).masked(true).placeholder(textos::clave()));
                                     campo.update(cx, |s, cx| s.focus(w, cx));
                                     yo.clave = Some((id, campo));
                                     yo.fallo = None;
@@ -200,12 +209,12 @@ impl Ajustes {
                                 }),
                             ))
                         })
-                        .child(boton(("quitar", id as usize), textos::quitar(), Peso::Discreto, cx).on_click(cx.listener(
-                            move |yo, _, _, cx| {
+                        .child(boton(("quitar", id as usize), textos::quitar(), Peso::Discreto, cx).on_click(
+                            cx.listener(move |yo, _, _, cx| {
                                 yo.quitando = Some(id);
                                 cx.notify();
-                            },
-                        ))),
+                            }),
+                        )),
                 )
             };
             d = d.child(caja);
@@ -304,8 +313,8 @@ impl Render for Ajustes {
                                 .child(fila(textos::sentido()).child(div().flex().child(segmentos(
                                     "a-sentido",
                                     &[
-                                        (Direccion::IzquierdaADerecha, "→".into()),
-                                        (Direccion::DerechaAIzquierda, if textos::en_ingles() { "← Manga".into() } else { "← Manga".into() }),
+                                        (Direccion::IzquierdaADerecha, textos::corto_occidental().into()),
+                                        (Direccion::DerechaAIzquierda, textos::corto_manga().into()),
                                     ],
                                     a.direccion,
                                     cx,
@@ -334,8 +343,8 @@ impl Render for Ajustes {
                                                 .text_color(t.texto_2)
                                                 .child(textos::cache_usada(self.motor.tamano_cache())),
                                         )
-                                        .child(boton("vaciar", textos::vaciar(), Peso::Normal, cx).on_click(cx.listener(
-                                            |yo, _, _, cx| {
+                                        .child(boton("vaciar", textos::vaciar(), Peso::Normal, cx).on_click(
+                                            cx.listener(|yo, _, _, cx| {
                                                 let p = yo.motor.vaciar_cache();
                                                 yo.trabajo = Some(cx.spawn(async move |yo, cx| {
                                                     let _ = p.await;
@@ -344,8 +353,8 @@ impl Render for Ajustes {
                                                         cx.notify();
                                                     });
                                                 }));
-                                            },
-                                        ))),
+                                            }),
+                                        )),
                                 ),
                         )
                         .child(

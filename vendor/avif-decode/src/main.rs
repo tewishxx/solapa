@@ -1,7 +1,7 @@
+use avif_decode::{Decoder, Image, Result};
 use rgb::ComponentMap;
 use std::path::Path;
 use std::path::PathBuf;
-use avif_decode::{Decoder, Image, Result};
 
 fn main() {
     let (input_path, output_path) = match parse_args() {
@@ -27,25 +27,25 @@ fn parse_args() -> Result<(PathBuf, PathBuf), &'static str> {
         match arg {
             a if a == "-v" || a == "--version" => {
                 return Err(env!("CARGO_PKG_VERSION"));
-            },
+            }
             a if a == "-h" || a == "--help" => {
                 return Err("");
-            },
+            }
             a if a == "-f" => {
                 force = true;
-            },
+            }
             a if a == "-o" => {
                 if output_path.is_some() {
                     return Err("Output specified more than once");
                 }
                 output_path = Some(args.next().ok_or("-o needs a value")?);
-            },
+            }
             path if input_path.is_none() => {
                 input_path = Some(path);
-            },
+            }
             path if output_path.is_none() => {
                 output_path = Some(path);
-            },
+            }
             _ => return Err("Too many arguments. Only input and output path expected"),
         }
     }
@@ -63,44 +63,46 @@ fn parse_args() -> Result<(PathBuf, PathBuf), &'static str> {
 }
 
 fn run(input_path: &Path, output_path: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let data = std::fs::read(input_path).map_err(|e| format!("Unable to read '{}', because: {}", input_path.display(), e))?;
+    let data =
+        std::fs::read(input_path).map_err(|e| format!("Unable to read '{}', because: {}", input_path.display(), e))?;
 
     let d = Decoder::from_avif(&data)?;
     let encoded = match d.to_image()? {
         Image::Rgb8(img) => {
             let (buf, width, height) = img.into_contiguous_buf();
             lodepng::encode_memory(&buf, width, height, lodepng::ColorType::RGB, 8)
-        },
+        }
         Image::Rgb16(img) => {
             let (mut buf, width, height) = img.into_contiguous_buf();
             for px in &mut buf {
                 *px = px.map(|c| u16::from_ne_bytes(c.to_be_bytes()));
             }
             lodepng::encode_memory(&buf, width, height, lodepng::ColorType::RGB, 16)
-        },
+        }
         Image::Rgba8(img) => {
             let (buf, width, height) = img.into_contiguous_buf();
             lodepng::encode_memory(&buf, width, height, lodepng::ColorType::RGBA, 8)
-        },
+        }
         Image::Rgba16(img) => {
             let (mut buf, width, height) = img.into_contiguous_buf();
             for px in &mut buf {
                 *px = px.map(|c| u16::from_ne_bytes(c.to_be_bytes()));
             }
             lodepng::encode_memory(&buf, width, height, lodepng::ColorType::RGBA, 16)
-        },
+        }
         Image::Gray8(img) => {
             let (buf, width, height) = img.into_contiguous_buf();
             lodepng::encode_memory(&buf, width, height, lodepng::ColorType::GREY, 8)
-        },
+        }
         Image::Gray16(img) => {
             let (mut buf, width, height) = img.into_contiguous_buf();
             for px in &mut buf {
                 *px = px.map(|c| u16::from_ne_bytes(c.to_be_bytes()));
             }
             lodepng::encode_memory(&buf, width, height, lodepng::ColorType::GREY, 16)
-        },
+        }
     }?;
-    std::fs::write(output_path, encoded).map_err(|e| format!("Unable to write '{}', because: {}", output_path.display(), e))?;
+    std::fs::write(output_path, encoded)
+        .map_err(|e| format!("Unable to write '{}', because: {}", output_path.display(), e))?;
     Ok(())
 }

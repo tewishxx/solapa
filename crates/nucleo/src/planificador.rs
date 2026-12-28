@@ -146,7 +146,9 @@ mod pruebas {
         let puerta = Arc::new(Mutex::new(puerta));
         for t in [Turno::Portada, Turno::Precarga, Turno::Escaneo, Turno::Miniatura].repeat(10) {
             let puerta = puerta.clone();
-            p.encolar(t, &c, move || drop(puerta.lock().recv()));
+            p.encolar(t, &c, move || {
+                let _ = puerta.lock().recv();
+            });
         }
         let (tx, rx) = channel();
         p.encolar(Turno::Visible, &c, move || tx.send(1).unwrap());

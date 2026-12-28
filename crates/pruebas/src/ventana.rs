@@ -2,8 +2,8 @@
 use futures_util::StreamExt;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, HeadlessAppContext, InputEvent, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TouchPhase, Window, WindowHandle, base::Root,
-    platform, point, px, size, test::TestWindowExt,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TouchPhase, Window, WindowHandle,
+    base::Root, platform, point, px, size, test::TestWindowExt,
 };
 use solapa_app::{iconos::Recursos, raiz::Raiz, textos};
 use solapa_nucleo::{
@@ -74,6 +74,30 @@ impl Ventana {
             w.simulate_next_frame(cx);
             w.render_frame(cx);
         });
+    }
+
+    /// Un fotograma de verdad: entra un desplazamiento, se atiende lo que haya llegado y se dibuja una vez.
+    /// Devuelve lo que tarda cada parte.
+    pub fn fotograma(&mut self, dy: f32) -> [Duration; 3] {
+        let t0 = Instant::now();
+        self.con(|w, cx| {
+            let v = w.viewport_size();
+            let e = ScrollEvent {
+                position: point(v.width / 2., v.height / 2.),
+                delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
+                touch_phase: TouchPhase::Moved,
+                ..Default::default()
+            };
+            w.dispatch_event(e.to_platform_input(), cx);
+        });
+        let t1 = Instant::now();
+        self.cx.run_until_parked();
+        let t2 = Instant::now();
+        self.con(|w, cx| {
+            w.simulate_next_frame(cx);
+            w.draw(cx).clear(cx);
+        });
+        [t1 - t0, t2 - t1, t2.elapsed()]
     }
 
     pub fn con<R>(&mut self, f: impl FnOnce(&mut Window, &mut App) -> R) -> R {
@@ -166,6 +190,29 @@ impl Ventana {
     /// Un paso de gesto de trackpad.
     pub fn dedos(&mut self, dx: f32, dy: f32, touch_phase: TouchPhase) {
         self.desplazar(ScrollDelta::Pixels(point(px(dx), px(dy))), touch_phase, Modifiers::default());
+    }
+
+    /// Un gesto entero sin dibujar entre medias: su velocidad no depende de lo rápido que sea el equipo.
+    pub fn gesto(&mut self, pasos: &[f32]) {
+        self.con(|w, cx| {
+            let v = w.viewport_size();
+            let mut enviar = |dx: f32, touch_phase| {
+                let e = ScrollEvent {
+                    position: point(v.width / 2., v.height / 2.),
+                    delta: ScrollDelta::Pixels(point(px(dx), px(0.))),
+                    touch_phase,
+                    ..Default::default()
+                };
+                w.dispatch_event(e.to_platform_input(), cx);
+            };
+            enviar(0., TouchPhase::Started);
+            for dx in pasos {
+                std::thread::sleep(Duration::from_millis(8));
+                enviar(*dx, TouchPhase::Moved);
+            }
+            enviar(0., TouchPhase::Ended);
+        });
+        self.cuadro();
     }
 
     pub fn desplazar(&mut self, delta: ScrollDelta, touch_phase: TouchPhase, modifiers: Modifiers) {

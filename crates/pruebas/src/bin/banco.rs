@@ -1,10 +1,21 @@
 //! Bancos de rendimiento reproducibles. En release: `cargo run --release -p solapa-pruebas --bin banco -- <carpeta>`.
 //! Cada medida corre en su propio proceso para que la memoria de una no manche a otra.
 use solapa_nucleo::{
-    biblioteca::Portada, imagen::Pedido, lectura::Modo, motor::{Motor, Rutas}, fuente::smb::{Acceso, Secreto},
+    biblioteca::Portada,
+    fuente::smb::{Acceso, Secreto},
+    imagen::Pedido,
+    lectura::Modo,
+    motor::{Motor, Rutas},
 };
-use solapa_pruebas::{biblioteca, dibujo, empaquetar, red::Intermediario, ventana::{Opciones, Ventana}};
-use std::{path::{Path, PathBuf}, time::{Duration, Instant}};
+use solapa_pruebas::{
+    biblioteca, dibujo, empaquetar,
+    red::Intermediario,
+    ventana::{Opciones, Ventana},
+};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 use zip::CompressionMethod::Stored;
 
 const PORTADAS: usize = 5000;
@@ -16,7 +27,14 @@ fn ms(d: Duration) -> f64 {
 fn resumen(que: &str, mut v: Vec<f64>) {
     v.sort_by(f64::total_cmp);
     let p = |q: f64| v[((v.len() - 1) as f64 * q) as usize];
-    println!("{que}: n={} · mediana {:.2} · p95 {:.2} · p99 {:.2} · máx {:.2} ms", v.len(), p(0.5), p(0.95), p(0.99), p(1.));
+    println!(
+        "{que}: n={} · mediana {:.2} · p95 {:.2} · p99 {:.2} · máx {:.2} ms",
+        v.len(),
+        p(0.5),
+        p(0.95),
+        p(0.99),
+        p(1.)
+    );
 }
 
 /// Memoria que de verdad ocupa el proceso (`phys_footprint` en macOS), en MB.
@@ -78,7 +96,9 @@ fn cargar(b: &Path) {
     if m.ajustes().bibliotecas.is_empty() {
         let t = Instant::now();
         m.agregar_carpeta(b.join("nas")).esperar().expect("biblioteca");
-        while m.catalogo().volumenes.len() < PORTADAS || m.catalogo().volumenes.values().any(|v| v.portada == Portada::Pendiente) {
+        while m.catalogo().volumenes.len() < PORTADAS
+            || m.catalogo().volumenes.values().any(|v| v.portada == Portada::Pendiente)
+        {
             std::thread::sleep(Duration::from_millis(50));
         }
         println!("primer escaneo con {PORTADAS} portadas (disco local): {:.1} s", t.elapsed().as_secs_f64());
@@ -108,7 +128,11 @@ fn arranque(b: &Path) {
         antes = n;
         assert!(t.elapsed() < Duration::from_secs(20));
     }
-    println!("arranque con el NAS apagado: biblioteca a la vista {:.0} ms, portadas visibles {:.0} ms", ms(abierta), ms(t.elapsed()));
+    println!(
+        "arranque con el NAS apagado: biblioteca a la vista {:.0} ms, portadas visibles {:.0} ms",
+        ms(abierta),
+        ms(t.elapsed())
+    );
     drop(v);
     std::fs::rename(&lejos, &nas).expect("encender");
 }
@@ -117,15 +141,18 @@ fn desplazar(b: &Path) {
     let mut v = ventana(b);
     v.durante(Duration::from_millis(600));
     // Velocidad de un buen golpe de trackpad: unos 5.000 puntos por segundo a 60 Hz.
-    let mut t_cuadro = Vec::new();
+    let (mut total, mut partes) = (Vec::new(), [Vec::new(), Vec::new(), Vec::new()]);
     for _ in 0..900 {
-        let t = Instant::now();
-        v.dedos(0., -84., gpui_kit::TouchPhase::Moved);
-        let gasto = t.elapsed();
-        t_cuadro.push(ms(gasto));
+        let t = v.fotograma(-84.);
+        let gasto: Duration = t.iter().sum();
+        total.push(ms(gasto));
+        partes.iter_mut().zip(t).for_each(|(p, t)| p.push(ms(t)));
         std::thread::sleep(Duration::from_micros(16_667).saturating_sub(gasto));
     }
-    resumen("desplazarse por 5.000 portadas, trabajo por fotograma en el hilo de interfaz (dos cuadros dibujados)", t_cuadro);
+    resumen("desplazarse por 5.000 portadas, fotograma completo en el hilo de interfaz", total);
+    for (que, p) in ["evento", "llegadas", "dibujo"].into_iter().zip(partes) {
+        resumen(&format!("  · {que}"), p);
+    }
     println!("memoria tras desplazarse: {:.0} MB", memoria());
 }
 

@@ -1,13 +1,19 @@
 //! La app entera manejada con teclado, ratón y gestos, en ventanas sin pantalla.
-use gpui_kit::{Modifiers, MouseButton, ScrollDelta, TouchPhase, point};
-use solapa_app::{asistente::Fin, biblioteca::{Cosa, Filtro}};
+use gpui_kit::{Modifiers, MouseButton, ScrollDelta, TouchPhase, point, test::TestWindowExt};
+use solapa_app::{
+    asistente::Fin,
+    biblioteca::{Cosa, Filtro},
+};
 use solapa_nucleo::{
     biblioteca::{Clave, Portada},
     fallo::Fallo,
     lectura::{Direccion, Modo},
     motor::Rutas,
 };
-use solapa_pruebas::{biblioteca, ventana::{Opciones, Ventana}};
+use solapa_pruebas::{
+    biblioteca,
+    ventana::{Opciones, Ventana},
+};
 use std::{sync::LazyLock, time::Duration};
 
 const MS: fn(u64) -> Duration = Duration::from_millis;
@@ -82,12 +88,7 @@ fn en_manga_se_invierten_flechas_clics_y_gestos() {
 }
 
 fn arrastrar(v: &mut Ventana, paso: f32, n: usize) {
-    v.dedos(0., 0., TouchPhase::Started);
-    for _ in 0..n {
-        std::thread::sleep(MS(8));
-        v.dedos(paso, 0., TouchPhase::Moved);
-    }
-    v.dedos(0., 0., TouchPhase::Ended);
+    v.gesto(&vec![paso; n]);
 }
 
 fn el_gesto_decide_por_distancia_y_velocidad() {
@@ -108,12 +109,8 @@ fn el_gesto_decide_por_distancia_y_velocidad() {
     }
     assert_eq!(pagina(&mut v), 1);
     // Ir y volver en el mismo gesto es arrepentirse.
-    v.dedos(0., 0., TouchPhase::Started);
-    for d in [-200., -300., -200., 60., 60., 60.] {
-        std::thread::sleep(MS(8));
-        v.dedos(d, 0., TouchPhase::Moved);
-    }
-    v.dedos(0., 0., TouchPhase::Ended);
+    v.durante(MS(700));
+    v.gesto(&[-200., -300., -200., 60., 60., 60.]);
     assert_eq!(pagina(&mut v), 1);
     // En el primer pliego hacia atrás no hay nada: goma y vuelta.
     v.tecla("home");
@@ -137,7 +134,11 @@ fn rueda_zoom_y_doble_clic() {
     assert!(zoom(&mut v) > 1.2);
     v.tecla("0");
     assert_eq!(zoom(&mut v), 1.);
-    v.desplazar(ScrollDelta::Lines(point(0., 1.)), TouchPhase::Moved, Modifiers { control: true, ..Default::default() });
+    v.desplazar(
+        ScrollDelta::Lines(point(0., 1.)),
+        TouchPhase::Moved,
+        Modifiers { control: true, ..Default::default() },
+    );
     assert!(zoom(&mut v) > 1.05);
 }
 
@@ -233,6 +234,112 @@ fn buscar_filtrar_y_moverse_con_el_teclado() {
     assert_eq!(v.leer(|r, cx| r.biblioteca().read(cx).serie_abierta()), None);
 }
 
+fn el_buscador_y_los_botones_reciben_sus_teclas() {
+    let (mut v, _t) = abrir();
+    let b = v.leer(|r, _| r.biblioteca().clone());
+    let buscado = |v: &mut Ventana| v.leer(|r, cx| r.biblioteca().read(cx).consulta().to_owned());
+    v.tecla("right");
+    v.tecla(if cfg!(target_os = "macos") { "cmd-f" } else { "ctrl-f" });
+    // Teclas de verdad, no texto inyectado: así se ve si alguien las intercepta antes.
+    for t in ["l", "a", "space", "n"] {
+        v.con(|w, cx| w.dispatch_keystroke(gpui_kit::Keystroke::parse(t).unwrap().with_simulated_ime(), cx));
+        v.cuadro();
+    }
+    assert_eq!(buscado(&mut v), "la n");
+    assert!(v.leer(|r, _| r.lector().is_none()));
+    v.con(|w, cx| b.update(cx, |b, cx| b.buscar("zzz", w, cx)));
+    v.cuadro();
+    // Botón del estado vacío, con Tab e Intro.
+    v.con(|w, cx| w.click("quitar-filtros", cx));
+    v.cuadro();
+    assert_eq!(buscado(&mut v), "");
+    // El botón ya no existe: el teclado vuelve a la cuadrícula.
+    v.tecla("right");
+    v.tecla("right");
+    v.tecla("enter");
+    v.hasta("algo abierto", |r, cx| r.lector().is_some() || r.biblioteca().read(cx).serie_abierta().is_some());
+}
+
+fn el_teclado_sobrevive_a_que_se_escondan_los_controles() {
+    let (mut v, _t) = abrir();
+    leer(&mut v, "v01.cbr");
+    v.raton(600., 400.);
+    v.raton(640., 420.);
+    v.pulsar("modo-unica");
+    v.raton(600., 400.);
+    for _ in 0..4 {
+        v.pasar(MS(2500));
+        v.durante(MS(250));
+    }
+    assert!(v.con(|w, _| w.try_find("modo-unica").is_none()), "la barra se escondió");
+    v.tecla("right");
+    assert_eq!(pagina(&mut v), 1);
+    v.tecla("escape");
+    v.hasta("cerrado", |r, _| r.lector().is_none());
+}
+
+fn al_final_con_trackpad_y_sin_saltar_de_volumen_por_inercia() {
+    let (mut v, _t) = abrir();
+    leer(&mut v, "Volumen 01.cbz");
+    let fin = |v: &mut Ventana| v.leer(|r, cx| r.lector().unwrap().read(cx).en_el_final());
+    let k = v.leer(|r, cx| r.lector().unwrap().read(cx).clave);
+    v.tecla("end");
+    // Manga: empujar hacia la derecha, más allá de la última.
+    arrastrar(&mut v, 60., 6);
+    assert!(fin(&mut v));
+    // Mantener la tecla pulsada no salta al siguiente volumen.
+    for _ in 0..12 {
+        v.tecla("left");
+        std::thread::sleep(MS(80));
+    }
+    assert_eq!(v.leer(|r, cx| r.lector().unwrap().read(cx).clave), k);
+    v.tecla("right");
+    assert!(!fin(&mut v));
+    // En la tira, tirando de más desde el final.
+    let l = v.leer(|r, _| r.lector().cloned()).unwrap();
+    v.con(|_, cx| l.update(cx, |l, cx| l.poner_modo(Modo::Tira, cx)));
+    v.tecla("end");
+    for _ in 0..40 {
+        v.tecla("down");
+    }
+    v.tecla("shift-space");
+    v.tecla("shift-space");
+    v.dedos(0., 0., TouchPhase::Started);
+    for _ in 0..30 {
+        v.dedos(0., -120., TouchPhase::Moved);
+    }
+    v.dedos(0., 0., TouchPhase::Ended);
+    assert!(fin(&mut v));
+}
+
+fn gestos_como_los_manda_windows() {
+    let (mut v, _t) = abrir();
+    leer(&mut v, "v01.cbr");
+    let l = v.leer(|r, _| r.lector().cloned()).unwrap();
+    v.con(|_, cx| l.update(cx, |l, _| l.simular_sin_aviso()));
+    // Un golpe corto con la inercia pegada; el final llega cuando ya se ha parado.
+    v.gesto(&[-30., -45., -40., -30., -20., -12., -6., -3., -1., -0.5, -0.5, -0.5, -0.5]);
+    assert_eq!(pagina(&mut v), 1);
+    // macOS: apoyar los dedos y levantarlos no deja la página a medias.
+    v.dedos(0., 0., TouchPhase::Started);
+    v.dedos(0., 0., TouchPhase::Moved);
+    v.tecla("right");
+    assert_eq!(pagina(&mut v), 3);
+}
+
+fn ruedas_finas_y_laterales() {
+    let (mut v, _t) = abrir();
+    leer(&mut v, "Volumen 01.cbz");
+    for _ in 0..5 {
+        v.desplazar(ScrollDelta::Lines(point(0., -0.25)), TouchPhase::Moved, Modifiers::default());
+    }
+    assert_eq!(visibles(&mut v), [1, 2], "cinco cuartos de muesca pasan una página");
+    std::thread::sleep(MS(450));
+    // Rueda hacia la derecha en manga: retrocede.
+    v.desplazar(ScrollDelta::Lines(point(-1., 0.)), TouchPhase::Moved, Modifiers::default());
+    assert_eq!(visibles(&mut v), [0]);
+}
+
 fn el_asistente_distingue_los_fallos() {
     let t = tempfile::tempdir().unwrap();
     let mut v = Ventana::abrir(Rutas::en(t.path()), &Opciones { densidad: 1., ..Default::default() }, false);
@@ -254,6 +361,14 @@ const PRUEBAS: &[(&str, fn())] = &[
     ("se_sigue_donde_se_dejo_y_abrir_se_puede_interrumpir", se_sigue_donde_se_dejo_y_abrir_se_puede_interrumpir),
     ("lo_roto_se_explica_y_no_cierra_nada", lo_roto_se_explica_y_no_cierra_nada),
     ("buscar_filtrar_y_moverse_con_el_teclado", buscar_filtrar_y_moverse_con_el_teclado),
+    ("el_buscador_y_los_botones_reciben_sus_teclas", el_buscador_y_los_botones_reciben_sus_teclas),
+    ("el_teclado_sobrevive_a_que_se_escondan_los_controles", el_teclado_sobrevive_a_que_se_escondan_los_controles),
+    (
+        "al_final_con_trackpad_y_sin_saltar_de_volumen_por_inercia",
+        al_final_con_trackpad_y_sin_saltar_de_volumen_por_inercia,
+    ),
+    ("gestos_como_los_manda_windows", gestos_como_los_manda_windows),
+    ("ruedas_finas_y_laterales", ruedas_finas_y_laterales),
     ("el_asistente_distingue_los_fallos", el_asistente_distingue_los_fallos),
 ];
 

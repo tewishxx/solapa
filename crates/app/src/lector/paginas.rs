@@ -1,6 +1,6 @@
 //! Texturas de las páginas: qué pedir, con qué tamaño y qué soltar.
 use super::{Lector, a_px};
-use crate::{diseno, texturas::Textura, textos};
+use crate::{diseno, textos, texturas::Textura};
 use gpui_kit::{App, Context, Corners, Pixels, Point, SharedString, Task, TextAlign, TextRun, Window, fill, point, px};
 use solapa_nucleo::{
     fallo::Fallo,
@@ -74,14 +74,19 @@ impl Lector {
     /// Qué tamaño hace falta para que la página se vea nítida.
     fn pedido(&self, i: usize) -> Pedido {
         let d = self.densidad;
-        let conocida = self.medidas.get(i).copied().flatten().is_some() && (!self.recortar || self.utiles.contains_key(&i));
+        let conocida =
+            self.medidas.get(i).copied().flatten().is_some() && (!self.recortar || self.utiles.contains_key(&i));
         if self.modo == Modo::Tira {
             return Pedido { ancho: (self.ancho_tira() * d).round() as u32, alto: u32::MAX, recortar: self.recortar };
         }
         if conocida {
             let (pags, _) = self.colocar(super::pliegos::donde(&self.pliegos, i), self.zoom.max(1.));
             if let Some((_, r)) = pags.iter().find(|(p, _)| *p == i) {
-                return Pedido { ancho: (r.w * d).round() as u32, alto: (r.h * d).round() as u32, recortar: self.recortar };
+                return Pedido {
+                    ancho: (r.w * d).round() as u32,
+                    alto: (r.h * d).round() as u32,
+                    recortar: self.recortar,
+                };
             }
         }
         // Sin medidas se pide lo que quepa: casi siempre acierta y no hay que repetirlo.
@@ -113,7 +118,8 @@ impl Lector {
             if let Some(f) = self.texturas.get_mut(&i) {
                 f.uso = turno;
                 let cerca = |a: u32, b: u32| a == b || (a != u32::MAX && b != u32::MAX && a.abs_diff(b) <= 2);
-                let igual = f.pedido.recortar == p.recortar && cerca(f.pedido.ancho, p.ancho) && cerca(f.pedido.alto, p.alto);
+                let igual =
+                    f.pedido.recortar == p.recortar && cerca(f.pedido.ancho, p.ancho) && cerca(f.pedido.alto, p.alto);
                 // Sirve si ya tiene los píxeles justos, aunque se pidiera de otra manera.
                 let nitida = f.pedido.recortar == p.recortar && f.t.ancho.abs_diff(p.ancho) <= 2;
                 if igual || nitida || !quieto {
@@ -132,6 +138,7 @@ impl Lector {
                         Ok(img) => {
                             if p.recortar {
                                 yo.utiles.insert(i, img.util);
+                                yo.reanclar();
                             }
                             let t = Textura::nueva(img);
                             yo.bytes += t.bytes;
@@ -176,7 +183,8 @@ impl Lector {
     pub(super) fn fin_de_cuadro(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let turno = self.turno;
         self.turno += 1;
-        let mut viejas: Vec<_> = self.texturas.iter().filter(|(_, f)| f.uso != turno).map(|(i, f)| (f.uso, *i)).collect();
+        let mut viejas: Vec<_> =
+            self.texturas.iter().filter(|(_, f)| f.uso != turno).map(|(i, f)| (f.uso, *i)).collect();
         let mut ociosos: usize = viejas.iter().filter_map(|(_, i)| self.texturas.get(i)).map(|f| f.t.bytes).sum();
         viejas.sort_unstable();
         for (_, i) in viejas {

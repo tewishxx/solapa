@@ -161,3 +161,66 @@ fn soltar_una_peticion_la_cancela() {
     a.pagina(7, P, true).esperar().unwrap();
     assert!(t.elapsed() < Duration::from_millis(1500), "{:?}", t.elapsed());
 }
+
+#[test]
+fn quitar_y_volver_a_anadir_conserva_el_progreso() {
+    let t = tempfile::tempdir().unwrap();
+    let nas = t.path().join("nas");
+    biblioteca::variada(&nas).unwrap();
+    let (m, _ev) = Motor::iniciar(Rutas::en(t.path().join("app"))).unwrap();
+    let id = m.agregar_carpeta(nas.clone()).esperar().unwrap();
+    hasta("portadas", || listo(&m, 11));
+    let k = vol(&m.catalogo(), "Volumen 01.cbz").clave;
+    m.anotar_pagina(k, 5, 12, false);
+    m.quitar_biblioteca(id);
+    hasta("vacía", || m.catalogo().volumenes.is_empty());
+    m.agregar_carpeta(nas).esperar().unwrap();
+    // Aunque las portadas sigan en la caché, hay que volver a conocer cada volumen.
+    hasta("portadas otra vez", || listo(&m, 11));
+    let c = m.catalogo();
+    assert_eq!(c.progreso_de(&vol(&c, "Volumen 01.cbz")).pagina, 5);
+}
+
+#[test]
+fn un_archivo_reemplazado_cambia_de_portada() {
+    let t = tempfile::tempdir().unwrap();
+    let nas = t.path().join("nas");
+    biblioteca::variada(&nas).unwrap();
+    let (m, _ev) = Motor::iniciar(Rutas::en(t.path().join("app"))).unwrap();
+    m.agregar_carpeta(nas.clone()).esperar().unwrap();
+    hasta("portadas", || listo(&m, 11));
+    let antes = vol(&m.catalogo(), "Volumen 02.cbz");
+    std::fs::copy(nas.join("La Niebla 01.cb7"), nas.join("Faro del Norte/Volumen 02.cbz")).unwrap();
+    m.escanear(None, true);
+    hasta("portada nueva", || {
+        let v = vol(&m.catalogo(), "Volumen 02.cbz");
+        v.portada != antes.portada && v.portada != Portada::Pendiente
+    });
+}
+
+#[test]
+fn cerrar_un_solido_deja_paso_al_siguiente() {
+    let t = tempfile::tempdir().unwrap();
+    let nas = t.path().join("nas");
+    std::fs::create_dir_all(&nas).unwrap();
+    // Grande y lento de descomprimir.
+    let grande = solapa_pruebas::empaquetar::cb7(&biblioteca::volumen("Grande", 1, 90, 1200, 1800));
+    std::fs::write(nas.join("Grande 1.cb7"), grande).unwrap();
+    std::fs::write(
+        nas.join("Otro 1.cb7"),
+        solapa_pruebas::empaquetar::cb7(&biblioteca::volumen("Otro", 1, 4, 300, 450)),
+    )
+    .unwrap();
+    let (m, _ev) = Motor::iniciar(Rutas::en(t.path().join("app"))).unwrap();
+    m.agregar_carpeta(nas).esperar().unwrap();
+    hasta("portadas", || listo(&m, 2));
+    let a = m.abrir(vol(&m.catalogo(), "Grande 1.cb7").clave).esperar().unwrap();
+    let ultima = a.pagina(89, P, false);
+    a.pagina(0, P, true).esperar().unwrap();
+    a.cerrar();
+    assert!(ultima.esperar().is_err(), "quien esperaba recibe respuesta");
+    let hechas = a.disponibles();
+    let b = m.abrir(vol(&m.catalogo(), "Otro 1.cb7").clave).esperar().unwrap();
+    b.pagina(3, P, true).esperar().unwrap();
+    assert!(a.disponibles() < 90 || hechas == 90, "la extracción anterior se detuvo");
+}
