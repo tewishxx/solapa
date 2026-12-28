@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["herramientas/icono"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[profile.release]
+debug = "line-tables-only"
+lto = "thin"
+codegen-units = 4
+strip = "none"
+
+# Los decodificadores son inútiles sin optimizar, también en las pruebas.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+[profile.dev]
+debug = "line-tables-only"
