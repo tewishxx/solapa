@@ -40,3 +40,31 @@ Formato: decisión — motivo. Las medidas son de un Mac con Apple A18 Pro (6 n�
 ## Lectura
 - **Modo inicial: doble página si la ventana es apaisada, única si no.** Tira vertical si la mediana de proporción alto/ancho supera 2,2.
 - **Dirección inicial: derecha a izquierda** si `ComicInfo.xml` dice manga o la ruta contiene «manga». Si no, la preferencia general.
+
+## Revisión independiente (28-12-2026)
+Cuatro agentes que no escribieron el código revisaron concurrencia, seguridad, comodidad e interfaz, y diferencias entre sistemas.
+Salieron 47 hallazgos; se comprobó cada uno en el código antes de tocar nada y se corrigieron todos menos los tres de abajo.
+Los más graves:
+
+| Hallazgo | Corrección |
+| --- | --- |
+| Un PDF o AVIF malicioso podía agotar la memoria, y al reabrir la app se repetía | Topes propios antes de llamar a `hayro` y `rav1d`; tras dos caídas con el mismo archivo se da por roto |
+| Cerrar un CB7 no detenía su descompresión y bloqueaba al siguiente | `VolumenAbierto::cerrar` |
+| Quitar y volver a añadir una biblioteca perdía el progreso | La portada en caché ya no evita volver a identificar el volumen |
+| No se podía escribir un espacio en el buscador | Las teclas de la cuadrícula solo valen dentro de ella |
+| Al esconderse la barra, el teclado dejaba de responder | El foco perdido vuelve a la pantalla visible |
+| En Windows, los botones de la barra superior arrastraban la ventana | Cada control tapa la zona de arrastre |
+| Una contraseña mala se probaba varias veces a la vez | Se comprueba otra vez al coger el turno: DSM bloquea la IP tras varios intentos |
+
+No corregidos, y por qué:
+- **Emparejado al saltar a una zona no visitada** — se aplica al pasar de página y no delante de quien lee, pero puede repetir una página una vez.
+- **Decodificadores internos de JBIG2 y JPEG 2000 en PDF** — sus límites son los de `hayro`; el aviso de dos caídas evita el bucle.
+- **Ventana en segundo monitor maximizada (Windows)** — se restaura en su monitor, pero no se ha podido probar.
+
+## Otras decisiones tomadas al construir
+- **DFS desactivado en SMB** — un NAS doméstico no lo usa y así ningún servidor puede mandar a otro.
+- **El zoom de hasta 2× se conserva al pasar página; por encima se trata como una lupa y vuelve a 1.**
+- **Fin de volumen:** seguir avanzando abre el siguiente, pero mantener la tecla pulsada no.
+- **Un volumen terminado se abre por el principio.**
+- **Una serie de un solo volumen se abre directamente**, sin pasar por su página.
+- **Perfiles de color ICC:** se ignoran. Los cómics casi siempre son sRGB y aplicarlos exigiría otra dependencia.

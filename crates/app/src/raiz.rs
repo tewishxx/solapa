@@ -269,6 +269,7 @@ impl Raiz {
                 self.lector = None;
                 self.descubrir = false;
                 crate::sistema::mostrar_puntero();
+                crate::sistema::semaforo(true, w);
                 self.biblioteca.update(cx, |b, cx| {
                     b.en_vuelo = None;
                     cx.notify();

@@ -11,9 +11,7 @@ if [ "${1:-}" = "--solo-nativo" ]; then
   cargo build --release --locked -p solapa
   BIN="$SALIDA/release/solapa"
 else
-  for t in aarch64-apple-darwin x86_64-apple-darwin; do
-    cargo build --release --locked -p solapa --target "$t"
-  done
+  cargo build --release --locked -p solapa --target aarch64-apple-darwin --target x86_64-apple-darwin
   BIN="$SALIDA/solapa-universal"
   lipo -create -output "$BIN" "$SALIDA"/{aarch64,x86_64}-apple-darwin/release/solapa
 fi

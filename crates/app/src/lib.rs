@@ -69,7 +69,7 @@ fn opciones(aj: &Ajustes, cx: &App) -> WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: Some("Solapa".into()),
             appears_transparent: true,
-            traffic_light_position: Some(point(px(18.), px(18.))),
+            traffic_light_position: Some(point(px(diseno::SEMAFORO.0), px(diseno::SEMAFORO.1))),
         }),
         app_owns_titlebar_drag: true,
         window_min_size: Some(MINIMO),

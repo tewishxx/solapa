@@ -11,7 +11,7 @@ use crate::{
     acciones as a,
     componentes::{Peso, boton, mensaje},
     diseno::{self, PACIENCIA, tema},
-    textos,
+    sistema, textos,
     texturas::{Portadas, Textura},
 };
 use gpui_kit::{
@@ -108,6 +108,7 @@ pub struct Lector {
     /// La portada, mientras no llega la página de verdad.
     provisional: Option<Textura>,
     ventana: AnyWindowHandle,
+    semaforo: bool,
     foco: FocusHandle,
     foco_fin: FocusHandle,
     _suscripciones: Vec<Subscription>,
@@ -208,6 +209,7 @@ impl Lector {
             provisional: provisional.or_else(|| origen.as_ref().and_then(|o| o.portada.clone())),
             vuelo: origen.map(Vuelo::abrir),
             ventana: w.window_handle(),
+            semaforo: true,
             foco,
             foco_fin: cx.focus_handle(),
             _suscripciones: suscripciones,
@@ -722,6 +724,11 @@ impl Render for Lector {
         if self.animar(w, cx) {
             // El vuelo de vuelta terminó.
             cx.emit(Salida::Cerrado);
+        }
+        let semaforo = self.vuelo.is_some() || self.controles.a_la_vista() || self.fallo.is_some();
+        if semaforo != self.semaforo {
+            self.semaforo = semaforo;
+            sistema::semaforo(semaforo, w);
         }
         let progreso = self.vuelo.as_ref().map_or(1., Vuelo::progreso);
         self.planificar(cx);

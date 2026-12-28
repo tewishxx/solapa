@@ -405,7 +405,7 @@ impl Asistente {
                             Peso::Principal,
                             cx,
                         )
-                        .min_w(px(112.))
+                        .min_w(px(124.))
                         .on_click(cx.listener(|yo, _, _, cx| yo.conectar(cx))),
                     ),
             )

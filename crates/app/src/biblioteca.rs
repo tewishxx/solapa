@@ -987,7 +987,7 @@ impl Biblioteca {
                 "buscar",
                 textos::nada_coincide(),
                 if self.consulta.is_empty() {
-                    textos::quitar_filtros().to_owned() + "."
+                    textos::ninguna_con_filtro().to_owned()
                 } else {
                     textos::sin_resultados(&recortado(&self.consulta))
                 },
@@ -1046,13 +1046,14 @@ impl Biblioteca {
                 div()
                     .absolute()
                     .left(px(MARGEN))
-                    .top(px(12.))
+                    .top(px(20.))
                     .letra(diseno::CUERPO)
                     .text_color(t.texto_2)
                     .child(textos::mirando()),
             )
             .children((0..filas * r.columnas).map(|i| {
-                let y = 12. + TITULO_SECCION + (i / r.columnas) as f32 * r.alto_fila();
+                // A la misma altura que tendrán cuando lleguen, con los filtros ya puestos.
+                let y = 60. + (i / r.columnas) as f32 * r.alto_fila();
                 div()
                     .absolute()
                     .left(px(r.x(i % r.columnas)))

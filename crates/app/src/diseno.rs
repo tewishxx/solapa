@@ -131,6 +131,11 @@ pub const RADIO_CONTROL: Pixels = px(6.);
 pub const RADIO_PANEL: Pixels = px(10.);
 pub const ALTO_CONTROL: Pixels = px(30.);
 pub const ALTO_BARRA: Pixels = px(52.);
+/// Dónde van los botones de ventana de macOS dentro de la barra.
+pub const SEMAFORO: (f32, f32) = (18., 18.);
+/// Altura a la que quedan fuera de la ventana mientras se lee.
+#[cfg(target_os = "macos")]
+pub const SEMAFORO_FUERA: f32 = -60.;
 pub const ANCHO_PANEL: Pixels = px(420.);
 
 pub const ENTRAR: Duration = Duration::from_millis(180);

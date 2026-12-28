@@ -52,6 +52,10 @@ pub struct Controles {
 }
 
 impl Controles {
+    pub fn a_la_vista(&self) -> bool {
+        self.visible || self.opacidad > 0.
+    }
+
     fn poner(&mut self, si: bool) {
         if self.visible != si {
             self.visible = si;

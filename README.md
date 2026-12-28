@@ -22,6 +22,7 @@ Lector de cómics y manga para macOS y Windows. Lee tu biblioteca directamente d
 
 1. Ejecuta `Solapa-0.1.0-Setup.exe`. No pide permisos de administrador.
 2. Si aparece **«Windows protegió su PC»**, pulsa **Más información > Ejecutar de todas formas**. Es el aviso habitual de los programas sin firma de pago.
+3. La primera vez que busque tu NAS, el Firewall de Windows puede pedir permiso. Acéptalo para **redes privadas**; si prefieres no hacerlo, escribe la dirección a mano.
 
 ## Preparar el NAS
 
@@ -77,7 +78,10 @@ Solapa recuerda la página de cada volumen, y el modo, el sentido y el ajuste de
 | No aparece un cómic nuevo | `⌘R` (`Ctrl+R`) busca cambios en todas las carpetas |
 | Una portada sale como «No se puede abrir» | El archivo está dañado, cifrado o vacío. Al abrirlo se explica el motivo |
 
-Para ver más detalle, abre la app desde un terminal con `SOLAPA_REGISTRO=1`. El registro no contiene contraseñas.
+Para ver más detalle, abre la app desde un terminal con la variable `SOLAPA_REGISTRO`. El registro no contiene contraseñas.
+
+- macOS: `SOLAPA_REGISTRO=1 /Applications/Solapa.app/Contents/MacOS/Solapa`
+- Windows (PowerShell): `$env:SOLAPA_REGISTRO=1; & "$env:LOCALAPPDATA\Programs\Solapa\Solapa.exe" 2> registro.txt`
 
 **Dónde guarda sus cosas.**
 macOS: `~/Library/Application Support/app.Solapa.Solapa` y `~/Library/Caches/app.Solapa.Solapa`.

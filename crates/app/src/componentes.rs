@@ -347,7 +347,7 @@ pub fn barra(id: &'static str, w: &Window) -> Stateful<Div> {
         .flex()
         .items_center()
         .gap(E2)
-        .pl(if semaforo { px(88.) } else { E4 })
+        .pl(if semaforo { px(98.) } else { E4 })
         .pr(if mac { E4 } else { px(0.) })
         .when(!mac, |d| d.window_control_area(WindowControlArea::Drag))
         .when(mac, |d| {

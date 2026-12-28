@@ -85,6 +85,7 @@ textos! {
     mirando: "Buscando tus cómics…", "Looking for your comics…";
     nada_coincide: "Nada coincide", "No matches";
     quitar_filtros: "Quitar filtros", "Clear filters";
+    ninguna_con_filtro: "Ninguna serie cumple este filtro.", "No series match this filter.";
     marcar_leido: "Marcar como leído", "Mark as read";
     marcar_sin_leer: "Marcar como no leído", "Mark as unread";
     a_favoritos: "Añadir a favoritos", "Add to favorites";
