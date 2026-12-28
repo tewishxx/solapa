@@ -68,3 +68,10 @@ No corregidos, y por qué:
 - **Un volumen terminado se abre por el principio.**
 - **Una serie de un solo volumen se abre directamente**, sin pasar por su página.
 - **Perfiles de color ICC:** se ignoran. Los cómics casi siempre son sRGB y aplicarlos exigiría otra dependencia.
+
+## Versión de Windows desde un Mac (28-12-2026)
+- **Compilación con `x86_64-pc-windows-gnullvm` y llvm-mingw**, no con MSVC — es software libre y no obliga a aceptar la licencia del SDK de Microsoft. En GitHub Actions se sigue compilando en Windows con MSVC.
+- **Instalador MSI con `wixl`** en lugar de Inno Setup — se puede crear y probar sin Windows, y es una sola receta para local y para Actions. Se instala por usuario, sin administrador.
+- **Sombreadores ya compilados en el repositorio** — `fxc.exe` solo existe en Windows. Se hicieron con la biblioteca de Microsoft; los de Wine se descartaron porque les falta una marca que Windows exige.
+- **Prueba en Wine 11.21 (ARM):** asistente, conexión a Samba, portadas, lector, pantalla completa, ajustes y Administrador de credenciales. Hizo falta suplir en una copia de GPUI dos funciones que Wine no tiene (Direct Manipulation y la búsqueda de fuentes por familia) y desactivar DirectComposition. Esas tres partes quedan sin probar.
+- **El ejecutable x64 del instalador no se ha ejecutado**: Wine de x64 se cuelga bajo QEMU. Es el mismo código y las mismas opciones que la variante ARM.

@@ -20,7 +20,7 @@ Lector de cómics y manga para macOS y Windows. Lee tu biblioteca directamente d
 
 ### Windows 10 y 11 (64 bits)
 
-1. Ejecuta `Solapa-0.1.0-Setup.exe`. No pide permisos de administrador.
+1. Abre `Solapa-0.1.0-x64.msi`. No pide permisos de administrador y, al terminar, Solapa se abre sola. Después la tienes en el menú Inicio.
 2. Si aparece **«Windows protegió su PC»**, pulsa **Más información > Ejecutar de todas formas**. Es el aviso habitual de los programas sin firma de pago.
 3. La primera vez que busque tu NAS, el Firewall de Windows puede pedir permiso. Acéptalo para **redes privadas**; si prefieres no hacerlo, escribe la dirección a mano.
 
@@ -102,7 +102,15 @@ cargo run --release -p solapa
 herramientas/empaquetado/mac.sh
 ```
 
-El segundo crea el `.dmg` en `dist/`. El instalador de Windows se hace con [Inno Setup](https://jrsoftware.org/isinfo.php) y `herramientas/empaquetado/windows.iss`; el flujo de `.github/workflows/ci.yml` lo automatiza.
+El segundo crea el `.dmg` en `dist/`. El instalador de Windows también se puede crear desde un Mac o Linux, con [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases) y `wixl` (paquete `msitools`):
+
+```bash
+rustup target add x86_64-pc-windows-gnullvm
+LLVM_MINGW=/ruta/a/llvm-mingw herramientas/empaquetado/windows.sh exe
+herramientas/empaquetado/windows.sh msi
+```
+
+El flujo de `.github/workflows/ci.yml` automatiza los dos.
 
 Más detalle en [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md), [docs/DISENO.md](docs/DISENO.md), [docs/DECISIONES.md](docs/DECISIONES.md) y [docs/PRUEBAS.md](docs/PRUEBAS.md).
 

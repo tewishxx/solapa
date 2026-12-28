@@ -54,14 +54,27 @@ pub fn preparar(cx: &mut App) {
     acciones::instalar(cx);
 }
 
+/// Mete la ventana en la zona útil de la pantalla: en un portátil pequeño, la barra con sus botones quedaría fuera.
+fn encajar(b: Bounds<Pixels>, zona: Bounds<Pixels>) -> Bounds<Pixels> {
+    let tam = b.size.min(&zona.size);
+    let dentro = |x: Pixels, desde: Pixels, hueco: Pixels| x.min(desde + hueco).max(desde);
+    let x = dentro(b.origin.x, zona.origin.x, zona.size.width - tam.width);
+    let y = dentro(b.origin.y, zona.origin.y, zona.size.height - tam.height);
+    Bounds::new(point(x, y), tam)
+}
+
 fn opciones(aj: &Ajustes, cx: &App) -> WindowOptions {
     // Una ventana guardada en un monitor que ya no está no se recupera a ciegas.
     let guardada = aj.ventana.and_then(|[x, y, w, h]| {
         let b = Bounds::new(point(px(x), px(y)), size(px(w).max(MINIMO.width), px(h).max(MINIMO.height)));
         let d = cx.displays().into_iter().find(|d| d.bounds().contains(&b.center()))?;
-        Some((b, d.id()))
+        Some((encajar(b, d.visible_bounds()), d.id()))
     });
-    let (limites, monitor) = guardada.map_or_else(|| (Bounds::centered(None, TAMANO, cx), None), |(b, d)| (b, Some(d)));
+    let nueva = || {
+        let b = Bounds::centered(None, TAMANO, cx);
+        cx.primary_display().map_or(b, |d| encajar(b, d.visible_bounds()))
+    };
+    let (limites, monitor) = guardada.map_or_else(|| (nueva(), None), |(b, d)| (b, Some(d)));
     let ventana = if aj.maximizada { WindowBounds::Maximized } else { WindowBounds::Windowed };
     WindowOptions {
         window_bounds: Some(ventana(limites)),
@@ -155,4 +168,24 @@ fn avisar_y_salir((titulo, detalle): (String, String), cx: &mut App) {
         cx.new(|_| Aviso(titulo, detalle))
     })
     .detach_and_log_err(cx);
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    fn b(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+    }
+
+    #[test]
+    fn la_ventana_cabe_en_la_pantalla() {
+        // Portátil de 1366×768 con barra de tareas: ni la barra de título ni el pie quedan fuera.
+        assert_eq!(encajar(b(63., -36., 1240., 840.), b(0., 0., 1366., 728.)), b(63., 0., 1240., 728.));
+        // Si cabe, no se toca. También en un monitor a la izquierda del principal.
+        assert_eq!(encajar(b(100., 60., 1240., 840.), b(0., 25., 1920., 1055.)), b(100., 60., 1240., 840.));
+        assert_eq!(encajar(b(-1800., 100., 900., 700.), b(-1920., 0., 1920., 1040.)), b(-1800., 100., 900., 700.));
+        // Guardada medio fuera por la derecha: entra entera.
+        assert_eq!(encajar(b(1200., 500., 900., 700.), b(0., 0., 1920., 1040.)), b(1020., 340., 900., 700.));
+    }
 }

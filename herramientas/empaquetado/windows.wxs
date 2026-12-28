@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Instalador de Windows. Se crea con wixl (msitools); ver windows.sh. Sin permisos de administrador. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Solapa" Manufacturer="Solapa" Version="$(var.Version)" Language="3082" Codepage="1252"
+           UpgradeCode="6B0C7A52-3B1E-4C0B-9B53-5C2D5B7E50A1">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"
+             Languages="3082" SummaryCodepage="1252" Description="Lector de cómics y manga" Manufacturer="Solapa" />
+    <Media Id="1" Cabinet="solapa.cab" EmbedCab="yes" />
+
+    <!-- Instalar encima sustituye a la versión anterior, y también a la misma. -->
+    <Upgrade Id="6B0C7A52-3B1E-4C0B-9B53-5C2D5B7E50A1">
+      <UpgradeVersion Minimum="0.0.0" IncludeMinimum="yes" Maximum="$(var.Version)" IncludeMaximum="yes"
+                      Property="ANTERIOR" MigrateFeatures="yes" />
+    </Upgrade>
+
+    <Icon Id="solapa.ico" SourceFile="$(var.Icono)" />
+    <Property Id="ARPPRODUCTICON" Value="solapa.ico" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="Programas" Name="Programs">
+          <Directory Id="INSTALLDIR" Name="Solapa">
+            <Component Id="Programa" Guid="B2E3F7C4-6D0A-4F43-9E0E-3A5D8C1B7F20" Win64="yes">
+              <File Id="Solapa.exe" Name="Solapa.exe" Source="$(var.Binario)" />
+              <RegistryValue Root="HKCU" Key="Software\Solapa" Name="Instalado" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="Inicio" Guid="4C1D9A66-0F6B-4B0C-8C57-9E2F61A7D3B8" Win64="yes">
+          <Shortcut Id="AccesoInicio" Name="Solapa" Description="Lector de cómics y manga" Target="[INSTALLDIR]Solapa.exe"
+                    WorkingDirectory="INSTALLDIR" Icon="solapa.ico" />
+          <RegistryValue Root="HKCU" Key="Software\Solapa" Name="Inicio" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Todo" Level="1">
+      <ComponentRef Id="Programa" />
+      <ComponentRef Id="Inicio" />
+    </Feature>
+
+    <!-- Al acabar se abre la app: es la señal de que ya está. En modo silencioso, no. -->
+    <CustomAction Id="Abrir" FileKey="Solapa.exe" ExeCommand="" Execute="immediate" Impersonate="yes" Return="asyncNoWait" />
+    <InstallExecuteSequence>
+      <RemoveExistingProducts After="InstallInitialize" />
+      <Custom Action="Abrir" After="InstallFinalize">NOT Installed AND UILevel &gt; 2</Custom>
+    </InstallExecuteSequence>
+  </Product>
+</Wix>
