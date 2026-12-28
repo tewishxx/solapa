@@ -531,7 +531,7 @@ impl Lector {
 
 impl Lector {
     /// Solo para pruebas: se comporta como si el sistema no avisara al levantar los dedos.
-    pub fn simular_sin_aviso(&mut self) {
-        self.gesto.sin_aviso = Some(true);
+    pub fn simular_sin_aviso(&mut self, si: bool) {
+        self.gesto.sin_aviso = Some(si);
     }
 }

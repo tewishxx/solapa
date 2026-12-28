@@ -94,6 +94,9 @@ fn arrastrar(v: &mut Ventana, paso: f32, n: usize) {
 fn el_gesto_decide_por_distancia_y_velocidad() {
     let (mut v, _t) = abrir();
     leer(&mut v, "v01.cbr");
+    // Aquí el sistema avisa al levantar los dedos, como macOS. Lo de Windows tiene su prueba.
+    let l = v.leer(|r, _| r.lector().cloned()).unwrap();
+    v.con(|_, cx| l.update(cx, |l, _| l.simular_sin_aviso(false)));
     // Un empujón corto y parado vuelve a su sitio.
     v.dedos(0., 0., TouchPhase::Started);
     v.dedos(-120., 0., TouchPhase::Moved);
@@ -326,7 +329,7 @@ fn gestos_como_los_manda_windows() {
     let (mut v, _t) = abrir();
     leer(&mut v, "v01.cbr");
     let l = v.leer(|r, _| r.lector().cloned()).unwrap();
-    v.con(|_, cx| l.update(cx, |l, _| l.simular_sin_aviso()));
+    v.con(|_, cx| l.update(cx, |l, _| l.simular_sin_aviso(true)));
     // Un golpe corto con la inercia pegada; el final llega cuando ya se ha parado.
     v.gesto(&[-30., -45., -40., -30., -20., -12., -6., -3., -1., -0.5, -0.5, -0.5, -0.5]);
     assert_eq!(pagina(&mut v), 1);

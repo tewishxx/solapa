@@ -26,7 +26,10 @@ pub struct Intermediario {
 }
 
 impl Intermediario {
-    pub fn hacia(destino: String) -> std::io::Result<Self> {
+    pub fn hacia(mut destino: String) -> std::io::Result<Self> {
+        if !destino.contains(':') {
+            destino.push_str(":445");
+        }
         let oyente = TcpListener::bind("127.0.0.1:0")?;
         let direccion = oyente.local_addr()?;
         let e = Arc::new(Estado::default());

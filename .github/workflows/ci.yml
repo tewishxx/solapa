@@ -51,7 +51,6 @@ jobs:
       - run: cargo test -p solapa-pruebas --locked --test smb --test motor --test formatos -- --nocapture
 
   mac:
-    needs: probar
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
@@ -62,7 +61,6 @@ jobs:
         with: { name: Solapa-macOS, path: dist/*.dmg, if-no-files-found: error }
 
   windows:
-    needs: probar
     runs-on: windows-latest
     env: { RUSTFLAGS: "-D warnings -C target-feature=+crt-static" }
     steps:
