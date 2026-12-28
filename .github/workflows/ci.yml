@@ -1,0 +1,82 @@
+name: Compilar y probar
+on:
+  push: { branches: [main], tags: ["v*"] }
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  probar:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked --no-fail-fast
+
+  samba:
+    # El protocolo contra un Samba real, con cortes y latencia simulados. No necesita interfaz.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y samba libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev
+      - name: Preparar el servidor
+        run: |
+          mkdir -p "$RUNNER_TEMP/nas"
+          CLAVE=$(openssl rand -hex 12)
+          echo "::add-mask::$CLAVE"
+          sudo useradd -M lector; sudo useradd -M sinpermiso; sudo mkdir -m 700 -p /srv/privado
+          printf '%s\n%s\n' "$CLAVE" "$CLAVE" | sudo smbpasswd -s -a lector
+          printf '%s\n%s\n' "$CLAVE" "$CLAVE" | sudo smbpasswd -s -a sinpermiso
+          printf '[global]\nserver min protocol = SMB2_10\nmap to guest = never\n[comics]\npath = %s\nread only = yes\nforce user = root\n[privado]\npath = /srv/privado\nvalid users = lector\n[cifrado]\npath = %s\nforce user = root\nsmb encrypt = required\n' "$RUNNER_TEMP/nas" "$RUNNER_TEMP/nas" | sudo tee /etc/samba/smb.conf
+          sudo systemctl restart smbd
+          {
+            echo "SOLAPA_SMB_DIRECCION=127.0.0.1"; echo "SOLAPA_SMB_USUARIO=lector"; echo "SOLAPA_SMB_CLAVE=$CLAVE"
+            echo "SOLAPA_SMB_COMPARTIDA=comics"; echo "SOLAPA_SMB_CARPETA=$RUNNER_TEMP/nas"
+          } >> "$GITHUB_ENV"
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p solapa-pruebas --locked --test smb --test motor --test formatos -- --nocapture
+
+  mac:
+    needs: probar
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup toolchain install stable --profile minimal --target x86_64-apple-darwin,aarch64-apple-darwin && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: herramientas/empaquetado/mac.sh
+      - uses: actions/upload-artifact@v5
+        with: { name: Solapa-macOS, path: dist/*.dmg, if-no-files-found: error }
+
+  windows:
+    needs: probar
+    runs-on: windows-latest
+    env: { RUSTFLAGS: "-D warnings -C target-feature=+crt-static" }
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup toolchain install stable --profile minimal; rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p solapa
+      - name: Instalador
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue)?.Source ?? "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc /DVersion=$v /DBinario="$PWD\target\release\solapa.exe" herramientas\empaquetado\windows.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v5
+        with: { name: Solapa-Windows, path: dist/*.exe, if-no-files-found: error }

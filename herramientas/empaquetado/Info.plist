@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Solapa</string>
+  <key>CFBundleDisplayName</key><string>Solapa</string>
+  <key>CFBundleIdentifier</key><string>app.solapa.Solapa</string>
+  <key>CFBundleExecutable</key><string>Solapa</string>
+  <key>CFBundleIconFile</key><string>solapa</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>CFBundleDevelopmentRegion</key><string>es</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.entertainment</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+  <key>NSLocalNetworkUsageDescription</key><string>Solapa busca tu NAS en la red local y lee de él tus cómics.</string>
+  <key>NSBonjourServices</key><array><string>_smb._tcp</string></array>
+</dict>
+</plist>
