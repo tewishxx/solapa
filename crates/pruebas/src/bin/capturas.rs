@@ -149,8 +149,15 @@ fn normal(base: &Path, sal: &Path, tema: Tema, idioma: Idioma, sufijo: &str) {
 
     // Lector.
     leer(&mut v, "Faro del Norte v01.cbz");
-    v.capturar(&s("12-lector-manga-doble"));
     let l = v.leer(|r, _| r.lector().cloned()).expect("lector");
+    let ir = |v: &mut Ventana, p: usize| {
+        v.con(|_, cx| l.update(cx, |l, cx| l.ir_a(p, cx)));
+        lector_listo(v);
+    };
+    // Dos páginas de verdad, y luego la 8, que va sola delante de una apaisada.
+    ir(&mut v, 3);
+    v.capturar(&s("12-lector-manga-doble"));
+    ir(&mut v, 7);
     v.con(|_, cx| l.update(cx, |l, cx| l.mostrar_controles(true, cx)));
     v.durante(MS(500));
     v.capturar(&s("13-lector-controles"));

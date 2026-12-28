@@ -7,6 +7,9 @@ cd "$(dirname "$0")/../.."
 VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
 AQUI=herramientas/empaquetado
 mkdir -p dist
+# Las rutas de este equipo no viajan dentro del programa. Se separan con \x1f porque pueden llevar espacios.
+SEP=$(printf '\037')
+RUTAS="--remap-path-prefix=$PWD=solapa$SEP--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo$SEP--remap-path-prefix=$HOME=~"
 
 case "${1:-}" in
 exe)
@@ -14,7 +17,7 @@ exe)
   SUMA=2ad091dc17a94084f160656f1bedd7fb76dbe0691e6a2908bd952cd94695b8e2
   export PATH="${LLVM_MINGW:?falta la carpeta de llvm-mingw}/bin:$PATH"
   export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=x86_64-w64-mingw32-clang
-  export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_RUSTFLAGS="-C target-feature=+crt-static"
+  export CARGO_ENCODED_RUSTFLAGS="-Ctarget-feature=+crt-static$SEP$RUTAS"
   export GPUI_SHADERS_DIR="$PWD/$AQUI/sombreadores"
   cargo fetch --locked --target $T
   FUENTE=$(ls "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/gpui_renderer_d3d11-0.3.0/src/shaders.hlsl | head -1)
