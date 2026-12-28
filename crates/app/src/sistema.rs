@@ -1,12 +1,9 @@
 //! Lo poco que hay que pedirle directamente a cada sistema operativo.
 
 /// Esconde o devuelve los botones de ventana de macOS: sobre la página no queda nada más que la página.
-/// Se sacan por arriba de la barra porque GPUI no permite ocultarlos.
 #[cfg(target_os = "macos")]
 pub fn semaforo(visible: bool, w: &gpui_kit::Window) {
-    use gpui_kit::{point, px};
-    let (x, y) = crate::diseno::SEMAFORO;
-    w.set_traffic_light_position(point(px(x), px(if visible { y } else { crate::diseno::SEMAFORO_FUERA })));
+    w.set_native_titlebar_visibility(visible);
 }
 
 #[cfg(not(target_os = "macos"))]

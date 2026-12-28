@@ -161,6 +161,8 @@ Aviso de conexión: una línea discreta arriba a la derecha, solo si el NAS llev
 └────────────────────────────────────────────────────────────────────┘
 ```
 En manga la barra, las miniaturas, las flechas, las zonas de clic y los gestos van de derecha a izquierda.
+En macOS, los botones de ventana se esconden y vuelven a la vez que los controles: sobre la página no queda nada.
+
 Zonas de clic: tercio izquierdo, tercio central (muestra u oculta controles), tercio derecho.
 Al final: panel con la portada del siguiente volumen y un botón que ya tiene el foco.
 

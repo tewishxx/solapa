@@ -124,7 +124,9 @@ impl Lector {
 
     fn sobre_barras(&self, p: Point<Pixels>) -> bool {
         let abajo = 48. + if self.controles.minis { ALTO_MINI + 34. } else { 0. };
-        p.y < diseno::ALTO_BARRA || p.y > px(self.caja.1 - abajo)
+        // Si el puntero salió de la ventana, no va a pulsar nada en ella.
+        let dentro = p.x >= px(0.) && p.x <= px(self.caja.0) && p.y >= px(0.) && p.y <= px(self.caja.1);
+        dentro && (p.y < diseno::ALTO_BARRA || p.y > px(self.caja.1 - abajo))
     }
 
     fn esconder_controles(&mut self, cx: &mut Context<Self>) {

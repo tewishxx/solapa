@@ -278,6 +278,8 @@ impl Raiz {
                 cx.notify();
             }
             Salida::Otro(k) => {
+                // El lector nuevo empieza dando por visibles los botones de ventana.
+                crate::sistema::semaforo(true, w);
                 let k = *k;
                 let portada = self.portadas.update(cx, |p, cx| p.obtener(k, 480, cx)).map(|x| x.0);
                 let (m, p) = (self.motor.clone(), self.portadas.clone());

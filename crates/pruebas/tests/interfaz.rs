@@ -272,6 +272,16 @@ fn el_teclado_sobrevive_a_que_se_escondan_los_controles() {
         v.durante(MS(250));
     }
     assert!(v.con(|w, _| w.try_find("modo-unica").is_none()), "la barra se escondió");
+    // Sacar el puntero por arriba de la ventana no es estar sobre la barra.
+    v.raton(640., 400.);
+    v.durante(MS(250));
+    assert!(v.con(|w, _| w.try_find("modo-unica").is_some()), "la barra volvió");
+    v.raton(640., -40.);
+    for _ in 0..4 {
+        v.pasar(MS(2500));
+        v.durante(MS(250));
+    }
+    assert!(v.con(|w, _| w.try_find("modo-unica").is_none()), "la barra se escondió con el puntero fuera");
     v.tecla("right");
     assert_eq!(pagina(&mut v), 1);
     v.tecla("escape");
