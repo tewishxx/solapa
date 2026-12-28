@@ -574,6 +574,8 @@ impl Motor {
                     if let Err(f) = &r {
                         log::info!("escaneo detenido: {f}");
                     }
+                    // La foto definitiva va antes que el aviso de fin: la interfaz nunca ve «vacía y sin buscar».
+                    m.rehacer_catalogo();
                     m.avisar(Evento::Escaneo { biblioteca: b.id, activo: false, fallo: r.clone().err() });
                 }
                 if r.is_ok() {

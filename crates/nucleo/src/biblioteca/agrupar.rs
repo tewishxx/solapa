@@ -54,8 +54,11 @@ fn grupos(volumenes: &HashMap<Clave, Arc<Volumen>>, raices: &HashMap<u32, Vec<St
         if let Some(c) = carpeta {
             let mut cuenta: HashMap<String, usize> = HashMap::new();
             // «Volumen 01» no dice de qué obra es: pertenece a la carpeta y no cuenta como distinto.
+            // «Faro - Segunda parte» dentro de «Faro», tampoco.
+            let madre = plegar(nombre_de(c)).into_owned();
             for n in vols.iter().filter_map(|v| nombre_propio(v)) {
-                *cuenta.entry(plegar(&n).into_owned()).or_default() += 1;
+                let n = plegar(&n).into_owned();
+                *cuenta.entry(if n.starts_with(&madre) { madre.clone() } else { n }).or_default() += 1;
             }
             let con_nombre: usize = cuenta.values().sum();
             let mayor = cuenta.values().max().copied().unwrap_or(0) as f32;
@@ -200,6 +203,8 @@ mod pruebas {
                 "comics/Faro/Volumen 10.cbz",
                 "comics/Faro/Volumen 2.cbz",
                 "comics/Faro/Tomo 1/Capítulo 3.cbz",
+                "comics/Eco/Eco - Primera parte.cbz",
+                "comics/Eco/Eco - Segunda parte.cbz",
                 "comics/Autores/Niebla 01.cbz",
                 "comics/Autores/Marea 01.cbz",
                 "comics/Autores/Marea 02.cbz",
@@ -213,10 +218,11 @@ mod pruebas {
         assert_eq!(
             ver(&c),
             [
+                ("Eco".into(), vec!["Eco - Primera parte.cbz".to_owned(), "Eco - Segunda parte.cbz".into()]),
                 ("Faro".into(), vec!["Volumen 2.cbz".into(), "Volumen 10.cbz".into(), "Capítulo 3.cbz".into()]),
                 ("Marea".into(), vec!["Marea 01.cbz".to_owned(), "Marea 02.cbz".into()]),
                 ("Niebla".into(), vec!["Niebla 01.cbz".to_owned()]),
-                (c.series[3].titulo.clone(), vec!["suelto 01.cbr".to_owned(), "Suelto 02.cbz".into()]),
+                (c.series[4].titulo.clone(), vec!["suelto 01.cbr".to_owned(), "Suelto 02.cbz".into()]),
             ]
         );
     }

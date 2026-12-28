@@ -8,7 +8,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+solapa = { path = "../app", features = ["pruebas"] }
 solapa-nucleo = { path = "../nucleo" }
+gpui-kit = { version = "1.2", default-features = false, features = ["gpui-pre", "test-support"] }
+futures-util = "0.3"
 anyhow = "1"
 flate2 = { version = "1.2", default-features = false, features = ["zlib-rs"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
@@ -22,5 +25,6 @@ zip = { version = "9.10", default-features = false, features = ["deflate-flate2-
 zune-core = "0.5"
 zune-jpegxl = "0.5"
 
-[dev-dependencies]
-futures-util = "0.3"
+[[test]]
+name = "interfaz"
+harness = false

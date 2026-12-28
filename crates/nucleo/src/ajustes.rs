@@ -77,6 +77,8 @@ pub struct Ajustes {
     /// Ancho de las portadas en la cuadrícula.
     pub portada: f32,
     pub orden: Orden,
+    /// Posición y tamaño de la ventana: x, y, ancho, alto.
+    pub ventana: Option<[f32; 4]>,
 }
 
 impl Default for Ajustes {
@@ -93,6 +95,7 @@ impl Default for Ajustes {
             idioma: Idioma::default(),
             portada: 168.0,
             orden: Orden::default(),
+            ventana: None,
         }
     }
 }

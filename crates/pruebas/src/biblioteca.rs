@@ -87,3 +87,68 @@ pub fn variada(raiz: &Path) -> std::io::Result<()> {
     escribir("Faro del Norte/@eaDir/Volumen 01.cbz/basura.cbz", b"PK".to_vec())?;
     escribir("#recycle/borrado.cbz", b"PK".to_vec())
 }
+
+/// Una biblioteca que se parece a una de verdad, para capturas y bancos. Páginas a tamaño de escaneo.
+pub fn escaparate(raiz: &Path) -> std::io::Result<()> {
+    if raiz.exists() {
+        return Ok(());
+    }
+    for (i, t) in TITULOS.iter().enumerate() {
+        let tomos = [1, 3, 5, 2, 8, 1, 4][i % 7];
+        for n in 1..=tomos {
+            let paginas = if i < 3 && n == 1 { 24 } else { 3 };
+            let mut a = volumen(t, n, paginas, 1000, 1500);
+            if i == 0 && n == 1 {
+                // Una doble página escaneada de una pieza.
+                a[8].1 = jpeg(&pagina(9, 24, 2000, 1500), 88);
+            }
+            if i % 4 == 0 {
+                a.push(("ComicInfo.xml".into(), b"<ComicInfo><Manga>YesAndRightToLeft</Manga></ComicInfo>".to_vec()));
+            }
+            let d = empaquetar::cbz(&a, CompressionMethod::Stored);
+            let p = raiz.join(t).join(format!("{t} v{n:02}.cbz"));
+            fs::create_dir_all(p.parent().unwrap_or(raiz))?;
+            fs::write(p, d)?;
+        }
+    }
+    // Webtoon.
+    let tiras: Archivos = (1..=6).map(|i| (format!("{i}.jpg"), jpeg(&pagina(i, 6, 800, 4200), 80))).collect();
+    fs::create_dir_all(raiz.join("Azotea"))?;
+    fs::write(raiz.join("Azotea/Azotea cap 1.cbz"), empaquetar::cbz(&tiras, CompressionMethod::Stored))
+}
+
+/// Lo que rompe interfaces: nombres imposibles, series enormes, portadas apaisadas, archivos dañados.
+pub fn dificil(raiz: &Path) -> std::io::Result<()> {
+    if raiz.exists() {
+        return Ok(());
+    }
+    let esc = |r: String, d: &[u8]| {
+        let p = raiz.join(r);
+        fs::create_dir_all(p.parent().unwrap_or(raiz))?;
+        fs::write(p, d)
+    };
+    let largo = "La extraordinariamente larga y a ratos inverosímil historia del farero que quiso contar todas las olas del norte";
+    let sin_espacios = "Donaudampfschifffahrtsgesellschaftskapitaenswitwenrentenauszahlungsstelle";
+    let cbz = |t: &str, n, w, h| empaquetar::cbz(&volumen(t, n, 2, w, h), CompressionMethod::Stored);
+    esc(format!("{largo}/{largo} - Edición integral definitiva remasterizada en color.cbz"), &cbz("Largo", 1, 300, 450))?;
+    esc(format!("{largo}/{largo} - Segunda parte.cbz"), &cbz("Largo", 2, 300, 450))?;
+    esc(format!("{sin_espacios}.cbz"), &cbz("Uno", 1, 300, 450))?;
+    esc("A/A.cbz".into(), &cbz("A", 0, 300, 450))?;
+    esc("灯台の猫/灯台の猫 第1巻.cbz".into(), &cbz("Faro", 1, 300, 450))?;
+    esc("Apaisada/Apaisada 1.cbz".into(), &cbz("Apaisada", 1, 900, 450))?;
+    esc("Tira fina/Tira fina 1.cbz".into(), &cbz("Fina", 1, 200, 2400))?;
+    esc("Cuadrada/Cuadrada 1.cbz".into(), &cbz("Cuadrada", 1, 400, 400))?;
+    esc("Rota/Rota 1.cbz".into(), b"no soy un zip")?;
+    esc("Vacía/Vacía 1.cbz".into(), &empaquetar::cbz(&[("nota.txt".into(), vec![1])], CompressionMethod::Stored))?;
+    let muchas: Vec<_> = (0..12).map(|n| cbz("Interminable", n, 200, 300)).collect();
+    for n in 1..=1200 {
+        // Un comentario distinto en cada archivo: huellas distintas.
+        let mut d = muchas[n % 12].clone();
+        let c = format!("{n:06}");
+        let i = d.len() - 2;
+        d[i..].copy_from_slice(&(c.len() as u16).to_le_bytes());
+        d.extend_from_slice(c.as_bytes());
+        esc(format!("Interminable/Interminable {n:04}.cbz"), &d)?;
+    }
+    Ok(())
+}
